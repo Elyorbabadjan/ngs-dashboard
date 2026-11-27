@@ -16,6 +16,10 @@ const CONFIG = {
   TIMEZONE: 'Asia/Tashkent',
   MIN_ADMIN_PIN_LENGTH: 6,
   MIN_TEACHER_PIN_LENGTH: 4,
+  MAX_PHOTO_COUNT: 10,
+  MAX_PHOTO_BYTES: 2 * 1024 * 1024,
+  ALLOWED_PHOTO_MIMES: ['image/jpeg', 'image/png', 'image/webp'],
+  REPORTS_ROOT_SUBFOLDER: 'Отчёты_NGS_2026_2027',
   ALLOWED_ROLES: ['teacher', 'monitor', 'monitoring', 'admin', 'director', 'zavuch', 'accountant'],
   PRIVILEGED_ROLES: ['admin', 'director', 'monitor', 'monitoring', 'zavuch', 'accountant'],
   ALLOWED_USER_STATUSES: ['Active', 'Blocked', 'Archived']
@@ -138,6 +142,8 @@ function doPost(e) {
         return jsonResponse(handleUpdateEvent(payload));
       case 'deleteEvent':
         return jsonResponse(handleDeleteEvent(payload));
+      case 'uploadPhotoReport':
+        return jsonResponse(handleUploadPhotoReport(payload));
       default:
         return jsonResponse({ ok: false, code: 400, error: 'Неизвестное действие.' });
     }
@@ -988,6 +994,215 @@ function handleDeleteEvent(payload) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// === Загрузка фотоотчётов (Photo_Reports + Google Drive) ===
+
+/**
+ * Принимает массив сжатых фотографий, сохраняет их в иерархии папок Google Drive,
+ * записывает отчёт в Photo_Reports и обновляет статус мероприятия на «На проверке».
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleUploadPhotoReport(payload) {
+  const auth = requireAuthorizedUser(payload, CONFIG.ALLOWED_ROLES, 'uploadPhotoReport');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const eventId = String(payload.event_id || payload.eventId || '').trim();
+  const note = String(payload.note || '').trim();
+  const photos = Array.isArray(payload.photos) ? payload.photos : [];
+
+  if (!eventId) {
+    return { ok: false, code: 400, error: 'Не указан ID мероприятия.' };
+  }
+  if (photos.length === 0 || photos.length > CONFIG.MAX_PHOTO_COUNT) {
+    return {
+      ok: false,
+      code: 400,
+      error: 'Количество фотографий должно быть от 1 до ' + CONFIG.MAX_PHOTO_COUNT + '.'
+    };
+  }
+
+  // Предварительная валидация MIME-типа и размера до обращения к таблице и Drive
+  const preparedBlobs = [];
+  for (let i = 0; i < photos.length; i++) {
+    const item = photos[i];
+    if (!item || typeof item !== 'object') {
+      return { ok: false, code: 400, error: 'Некорректные данные файла #' + (i + 1) + '.' };
+    }
+
+    const mimeType = String(item.mimeType || item.mime_type || '').trim().toLowerCase();
+    if (CONFIG.ALLOWED_PHOTO_MIMES.indexOf(mimeType) === -1) {
+      return {
+        ok: false,
+        code: 400,
+        error: 'Недопустимый формат файла #' + (i + 1) + '. Разрешены только JPEG, PNG, WEBP.'
+      };
+    }
+
+    const rawBase64 = String(item.base64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+    if (!rawBase64) {
+      return { ok: false, code: 400, error: 'Пустое содержимое файла #' + (i + 1) + '.' };
+    }
+
+    const bytes = Utilities.base64Decode(rawBase64);
+    if (bytes.length > CONFIG.MAX_PHOTO_BYTES) {
+      return {
+        ok: false,
+        code: 400,
+        error: 'Размер файла #' + (i + 1) + ' превышает 2 МБ.'
+      };
+    }
+
+    const safeName = sanitizeFolderName(String(item.fileName || (eventId + '_photo_' + (i + 1) + '.jpg')));
+    preparedBlobs.push(Utilities.newBlob(bytes, mimeType, safeName));
+  }
+
+  const rootFolderId = getRootDriveFolderId();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+
+  try {
+    const ss = getCoreSpreadsheet();
+    const eventsSheet = getSheetOrThrow(ss, SHEETS.EVENTS_PLAN);
+    const eventRecord = findRecordByField(eventsSheet, 'Event_ID', eventId, false);
+
+    if (!eventRecord) {
+      return { ok: false, code: 404, error: 'Мероприятие не найдено.' };
+    }
+
+    const ev = eventRecord.data;
+    const currentUserId = String(auth.user.User_ID).trim();
+    const isAdmin = auth.roles.indexOf('admin') !== -1;
+    const isOwner = String(ev.Responsible_ID || '').trim() === currentUserId;
+
+    if (!isOwner && !isAdmin) {
+      writeAuditLog(
+        ss,
+        currentUserId,
+        auth.roles.join(','),
+        'ACCESS_DENIED',
+        'Попытка загрузки фотоотчёта к чужому мероприятию ' + eventId
+      );
+      return { ok: false, code: 403, error: 'Вы можете загружать фотоотчёт только по своим мероприятиям.' };
+    }
+
+    const allowedStatuses = ['pending', 'в плане', 'в работе', 'отклонено', 'перенесено'];
+    const currentStatusLow = String(ev.Status || 'Pending').trim().toLowerCase();
+    if (allowedStatuses.indexOf(currentStatusLow) === -1) {
+      return {
+        ok: false,
+        code: 400,
+        error: 'Загрузка фотоотчёта недоступна для текущего статуса мероприятия (' + ev.Status + ').'
+      };
+    }
+
+    // Создаём иерархию папок: Отчёты_NGS_2026_2027 / Кафедра / ФИО_Учителя / ГГГГ-ММ-ДД_EventID
+    const rootFolder = DriveApp.getFolderById(rootFolderId);
+    const reportsRoot = getOrCreateSubfolder(rootFolder, CONFIG.REPORTS_ROOT_SUBFOLDER);
+    const deptName = sanitizeFolderName(String(ev.Department || auth.user.Department || 'Общая'));
+    const deptFolder = getOrCreateSubfolder(reportsRoot, deptName);
+    const teacherName = sanitizeFolderName(String(auth.user.Full_Name || currentUserId));
+    const teacherFolder = getOrCreateSubfolder(deptFolder, teacherName);
+    const datePrefix = formatCellDate(ev.Date) || Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd');
+    const eventFolder = getOrCreateSubfolder(teacherFolder, sanitizeFolderName(datePrefix + '_' + eventId));
+
+    const savedFileIds = [];
+    const savedFileUrls = [];
+    preparedBlobs.forEach(function (blob) {
+      const file = eventFolder.createFile(blob);
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      savedFileIds.push(file.getId());
+      savedFileUrls.push('https://lh3.googleusercontent.com/d/' + file.getId() + '=w1200');
+    });
+
+    const reportsSheet = getSheetOrThrow(ss, SHEETS.PHOTO_REPORTS);
+    const allReports = getAllRecords(reportsSheet);
+    const reportId = generateNextPrefixedId(allReports, 'Report_ID', 'REP-', 4);
+    const nowTs = formatTimestamp(new Date());
+
+    appendRowSafe(reportsSheet, [
+      reportId,
+      eventId,
+      currentUserId,
+      nowTs,
+      eventFolder.getId(),
+      JSON.stringify(savedFileIds),
+      note,
+      'На проверке',
+      ''
+    ]);
+
+    updateRecordById(eventsSheet, 'Event_ID', eventId, {
+      Status: 'На проверке',
+      Updated_At: nowTs
+    });
+
+    writeAuditLog(
+      ss,
+      currentUserId,
+      auth.roles.join(','),
+      'PHOTO_UPLOAD',
+      'Загружен фотоотчёт ' + reportId + ' для ' + eventId + ' (' + savedFileIds.length + ' фото)'
+    );
+
+    return {
+      ok: true,
+      code: 201,
+      data: {
+        report_id: reportId,
+        event_id: eventId,
+        status: 'На проверке',
+        folder_id: eventFolder.getId(),
+        file_ids: savedFileIds,
+        file_urls: savedFileUrls
+      }
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Возвращает ID корневой папки Google Drive из PropertiesService
+ * (поддерживает оба ключа: ROOT_DRIVE_FOLDER_ID и DRIVE_FOLDER_ID).
+ * @returns {string}
+ */
+function getRootDriveFolderId() {
+  const props = PropertiesService.getScriptProperties();
+  const folderId = props.getProperty(PROP_KEYS.ROOT_DRIVE_FOLDER_ID) || props.getProperty('DRIVE_FOLDER_ID');
+  if (!folderId) {
+    throw new Error('Не настроено свойство скрипта: ROOT_DRIVE_FOLDER_ID / DRIVE_FOLDER_ID');
+  }
+  return folderId;
+}
+
+/**
+ * Возвращает существующую подпапку по имени или создаёт новую.
+ * @param {GoogleAppsScript.Drive.Folder} parentFolder
+ * @param {string} name
+ * @returns {GoogleAppsScript.Drive.Folder}
+ */
+function getOrCreateSubfolder(parentFolder, name) {
+  const folders = parentFolder.getFoldersByName(name);
+  if (folders.hasNext()) {
+    return folders.next();
+  }
+  return parentFolder.createFolder(name);
+}
+
+/**
+ * Очищает имя папки или файла от недопустимых символов.
+ * @param {string} name
+ * @returns {string}
+ */
+function sanitizeFolderName(name) {
+  return String(name || 'item')
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .trim()
+    .slice(0, 100) || 'item';
 }
 
 // === Сервисные функции первичной настройки ===

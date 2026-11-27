@@ -455,7 +455,8 @@ async function handlePhotoFilesSelected(e) {
 }
 
 /**
- * Поштучная отправка сжатых фотографий с защитой от двойного клика.
+ * Отправка массива сжатых фотографий на сервер (action: 'uploadPhotoReport')
+ * с защитой от двойного клика.
  * @param {SubmitEvent} e
  */
 async function handlePhotoUploadSubmit(e) {
@@ -470,22 +471,24 @@ async function handlePhotoUploadSubmit(e) {
   const total = state.compressedPhotos.length;
   const eventId = state.uploadTargetEvent.event_id;
 
-  if (submitBtn) submitBtn.disabled = true;
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.innerHTML = `<span class="spinner"></span><span>Отправка (${total} фото)...</span>`;
+  }
 
   try {
-    for (let i = 0; i < total; i++) {
-      if (submitBtn) {
-        submitBtn.textContent = `Загрузка фото ${i + 1} из ${total}...`;
-      }
-      await apiRequest('upload_photo_chunk', {
-        event_id: eventId,
-        file_base64: state.compressedPhotos[i].base64,
-        mime_type: state.compressedPhotos[i].mimeType,
-        file_index: i + 1,
-        total_files: total,
-        note
-      });
-    }
+    const photosPayload = state.compressedPhotos.map((photo, index) => ({
+      base64: photo.base64,
+      mimeType: photo.mimeType,
+      fileName: `${eventId}_photo_${index + 1}.jpg`
+    }));
+
+    await apiRequest('uploadPhotoReport', {
+      event_id: eventId,
+      note,
+      photos: photosPayload
+    });
+
     showToast('Фотоотчёт успешно отправлен на проверку.', 'success');
     closePhotoUploadModal();
     if (typeof onDataUpdated === 'function') {
