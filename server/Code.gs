@@ -148,8 +148,9 @@ function doPost(e) {
         return jsonResponse({ ok: false, code: 400, error: 'Неизвестное действие.' });
     }
   } catch (err) {
-    Logger.log('Критическая ошибка doPost: ' + err.message);
-    return jsonResponse({ ok: false, code: 500, error: 'Внутренняя ошибка сервера.' });
+    const errorMsg = (err && err.message) ? err.message : String(err || 'Неизвестная ошибка сервера.');
+    Logger.log('Критическая ошибка doPost: ' + errorMsg);
+    return jsonResponse({ ok: false, code: 500, error: errorMsg });
   }
 }
 
@@ -1042,12 +1043,21 @@ function handleUploadPhotoReport(payload) {
       };
     }
 
-    const rawBase64 = String(item.base64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+    const rawBase64 = String(item.base64 || '')
+      .replace(/^data:[^;]+;base64,/, '')
+      .replace(/\s+/g, '')
+      .trim();
     if (!rawBase64) {
       return { ok: false, code: 400, error: 'Пустое содержимое файла #' + (i + 1) + '.' };
     }
 
-    const bytes = Utilities.base64Decode(rawBase64);
+    let bytes;
+    try {
+      bytes = Utilities.base64Decode(rawBase64);
+    } catch (decodeErr) {
+      return { ok: false, code: 400, error: 'Некорректные данные base64 в файле #' + (i + 1) + '.' };
+    }
+
     if (bytes.length > CONFIG.MAX_PHOTO_BYTES) {
       return {
         ok: false,
@@ -1113,12 +1123,21 @@ function handleUploadPhotoReport(payload) {
     const savedFileUrls = [];
     preparedBlobs.forEach(function (blob) {
       const file = eventFolder.createFile(blob);
-      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      try {
+        file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      } catch (shareErr) {
+        Logger.log('Предупреждение setSharing для ' + file.getId() + ': ' + shareErr.message);
+      }
       savedFileIds.push(file.getId());
       savedFileUrls.push('https://lh3.googleusercontent.com/d/' + file.getId() + '=w1200');
     });
 
     const reportsSheet = getSheetOrThrow(ss, SHEETS.PHOTO_REPORTS);
+    if (reportsSheet.getLastRow() === 0) {
+      const repHeaders = SHEET_HEADERS[SHEETS.PHOTO_REPORTS];
+      reportsSheet.getRange(1, 1, 1, repHeaders.length).setValues([repHeaders]);
+      reportsSheet.setFrozenRows(1);
+    }
     const allReports = getAllRecords(reportsSheet);
     const reportId = generateNextPrefixedId(allReports, 'Report_ID', 'REP-', 4);
     const nowTs = formatTimestamp(new Date());
