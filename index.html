@@ -2,1711 +2,317 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>NEW GENERATION SCHOOL — Панель управления директора</title>
-  <style>
-    :root {
-      --navy: #0F2544;
-      --navy-light: #1E3A5F;
-      --crimson: #B91C1C;
-      --crimson-light: #DC2626;
-      --teal: #0F766E;
-      --gold: #B45309;
-      --bg: #F1F5F9;
-      --card: #FFFFFF;
-      --text: #0F172A;
-      --muted: #475569;
-      --border: #CBD5E1;
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>NEW GENERATION SCHOOL — Мониторинг и планы</title>
 
-      --done-bg: #DCFCE7; --done-fg: #166534; --done-bd: #86EFAC; --done-card: #F0FDF4;
-      --prog-bg: #DBEAFE; --prog-fg: #1E40AF; --prog-bd: #93C5FD; --prog-card: #EFF6FF;
-      --plan-bg: #F1F5F9; --plan-fg: #334155; --plan-bd: #CBD5E1; --plan-card: #FFFFFF;
-      --hold-bg: #FEF3C7; --hold-fg: #92400E; --hold-bd: #FCD34D; --hold-card: #FFFBEB;
-      --fail-bg: #FEE2E2; --fail-fg: #991B1B; --fail-bd: #FCA5A5; --fail-card: #FEF2F2;
-    }
+  <!-- PWA и мобильная готовность -->
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#0F2544" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="NGS Portal" />
+  <link rel="apple-touch-icon" href="assets/icon.svg" />
+  <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
 
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Arial, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.45;
-      min-height: 100vh;
-    }
+  <!-- Шрифт Inter и стили -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
 
-    /* ===== LOGIN SCREEN ===== */
-    #loginScreen {
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
-      background: linear-gradient(160deg, var(--navy) 0%, #17345E 60%, #0F2544 100%);
-    }
-    .login-card {
-      background: #FFFFFF;
-      width: 100%;
-      max-width: 400px;
-      border-radius: 22px;
-      padding: 32px 26px;
-      text-align: center;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
-      border-top: 6px solid var(--crimson);
-    }
-    .login-logo { width: 74px; height: 84px; margin: 0 auto 12px; display: block; }
-    .login-card h1 { font-size: 1.32rem; font-weight: 800; color: var(--navy); letter-spacing: 0.4px; }
-    .login-card p { font-size: 1rem; color: var(--muted); margin: 6px 0 22px; }
-    .pin-dots { display: flex; justify-content: center; gap: 14px; margin-bottom: 12px; }
-    .pin-dot {
-      width: 20px; height: 20px; border-radius: 50%;
-      border: 2.5px solid var(--navy); background: transparent;
-      transition: all 0.15s ease;
-    }
-    .pin-dot.filled { background: var(--navy); transform: scale(1.1); }
-    .pin-dot.error { border-color: var(--crimson); background: var(--crimson); }
-    .pin-error { min-height: 24px; color: var(--crimson); font-size: 0.95rem; font-weight: 700; margin-bottom: 12px; }
-    .keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; max-width: 290px; margin: 0 auto; }
-    .key-btn {
-      height: 64px; border-radius: 14px; border: 1.5px solid #CBD5E1;
-      background: #F8FAFC; color: var(--navy); font-size: 1.6rem; font-weight: 800;
-      cursor: pointer; transition: all 0.12s ease; user-select: none;
-    }
-    .key-btn:hover { background: #E2E8F0; }
-    .key-btn:active { transform: scale(0.95); background: var(--navy); color: #fff; }
-    .key-btn.action { font-size: 1rem; font-weight: 700; background: #EFF6FF; color: var(--navy-light); }
-    .key-btn.clear { background: #FEF2F2; color: var(--crimson); border-color: #FECACA; }
-
-    /* ===== APP SHELL ===== */
-    #appShell { display: none; min-height: 100vh; }
-
-    header {
-      background: linear-gradient(135deg, var(--navy) 0%, var(--navy-light) 100%);
-      color: #fff;
-      padding: 14px 22px;
-      border-bottom: 4px solid var(--crimson);
-      position: sticky;
-      top: 0;
-      z-index: 40;
-      box-shadow: 0 4px 16px rgba(15, 37, 68, 0.18);
-    }
-    .header-inner {
-      max-width: 1340px;
-      margin: 0 auto;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      flex-wrap: wrap;
-    }
-    .brand { display: flex; align-items: center; gap: 12px; }
-    .brand-logo { width: 46px; height: 52px; flex-shrink: 0; }
-    .brand-title h1 { font-size: 1.18rem; font-weight: 800; letter-spacing: 0.3px; }
-    .brand-title p { font-size: 0.9rem; color: #E2E8F0; margin-top: 2px; }
-
-    .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .sync-badge {
-      font-size: 0.85rem;
-      background: rgba(255,255,255,0.14);
-      padding: 7px 13px;
-      border-radius: 999px;
-      display: flex;
-      align-items: center;
-      gap: 7px;
-    }
-    .sync-dot { width: 9px; height: 9px; border-radius: 50%; background: #4ADE80; }
-    .sync-dot.loading { background: #FBBF24; }
-    .sync-dot.error { background: #F87171; }
-
-    .btn {
-      border: none; cursor: pointer; font-weight: 700; border-radius: 10px;
-      padding: 10px 16px; font-size: 0.95rem; transition: all 0.15s ease;
-      display: inline-flex; align-items: center; gap: 7px;
-    }
-    .btn-light { background: rgba(255,255,255,0.16); color: #fff; }
-    .btn-light:hover { background: rgba(255,255,255,0.26); }
-    .btn-exit { background: var(--crimson); color: #fff; }
-    .btn-exit:hover { background: var(--crimson-light); }
-
-    main { max-width: 1340px; margin: 26px auto 60px; padding: 0 20px; }
-
-    /* ===== HOME SCREEN ===== */
-    .director-welcome { text-align: center; margin-bottom: 26px; }
-    .director-welcome h2 { font-size: 1.7rem; color: var(--navy); font-weight: 800; }
-    .director-welcome p { font-size: 1.08rem; color: var(--muted); margin-top: 6px; }
-
-    .big-menu-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-      gap: 22px;
-    }
-    .big-menu-btn {
-      background: var(--card);
-      border: 2px solid var(--border);
-      border-radius: 20px;
-      padding: 34px 26px;
-      text-align: left;
-      cursor: pointer;
-      transition: all 0.18s ease;
-      box-shadow: 0 6px 20px rgba(15, 37, 68, 0.06);
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-      position: relative;
-      overflow: hidden;
-    }
-    .big-menu-btn::before {
-      content: "";
-      position: absolute;
-      top: 0; left: 0; right: 0;
-      height: 8px;
-      background: var(--navy);
-    }
-    .big-menu-btn.projects::before { background: var(--crimson); }
-    .big-menu-btn.admin::before { background: var(--teal); }
-    .big-menu-btn:hover {
-      transform: translateY(-4px);
-      box-shadow: 0 14px 28px rgba(15, 37, 68, 0.14);
-      border-color: var(--navy);
-    }
-    .big-menu-icon { font-size: 2.5rem; line-height: 1; }
-    .big-menu-title { font-size: 1.42rem; font-weight: 800; color: var(--navy); line-height: 1.25; }
-    .big-menu-stats {
-      font-size: 1.02rem;
-      color: var(--muted);
-      font-weight: 600;
-      padding-top: 10px;
-      border-top: 1px solid #E2E8F0;
-    }
-    .big-menu-stats strong { color: var(--done-fg); }
-
-    /* Rating Banner Full Width */
-    .rating-banner-wrap { margin-top: 24px; }
-    .banner-rating {
-      width: 100%;
-      background: linear-gradient(135deg, #FFFBEB 0%, #FEF3C7 100%);
-      border: 2px solid #F59E0B;
-      border-radius: 18px;
-      padding: 22px 26px;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      text-align: left;
-      box-shadow: 0 4px 14px rgba(180, 83, 9, 0.1);
-      transition: all 0.18s ease;
-    }
-    .banner-rating:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 10px 24px rgba(180, 83, 9, 0.18);
-    }
-    .banner-left { display: flex; align-items: center; gap: 16px; }
-    .banner-icon { font-size: 2.3rem; flex-shrink: 0; }
-    .b-title { font-size: 1.3rem; font-weight: 800; color: #78350F; }
-    .b-sub { font-size: 0.96rem; font-weight: 600; color: #92400E; margin-top: 2px; }
-    .b-arrow {
-      background: #B45309;
-      color: #fff;
-      padding: 11px 18px;
-      border-radius: 12px;
-      font-size: 1rem;
-      font-weight: 800;
-      white-space: nowrap;
-    }
-
-    /* ===== TOP BAR INSIDE SECTION ===== */
-    .section-bar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 14px;
-      flex-wrap: wrap;
-      margin-bottom: 20px;
-    }
-    .btn-back {
-      background: var(--navy);
-      color: #fff;
-      font-size: 1.08rem;
-      font-weight: 800;
-      padding: 13px 24px;
-      border-radius: 12px;
-      border: none;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      box-shadow: 0 4px 12px rgba(15, 37, 68, 0.18);
-    }
-    .btn-back:hover { background: var(--navy-light); }
-    .section-heading h2 { font-size: 1.55rem; color: var(--navy); font-weight: 800; }
-    .section-heading p { font-size: 1.02rem; color: var(--muted); margin-top: 2px; }
-
-    /* ===== STAGE TABS (МЛАДШАЯ / СТАРШАЯ ШКОЛА) ===== */
-    .stage-tabs {
-      display: flex;
-      gap: 12px;
-      margin-bottom: 22px;
-      flex-wrap: wrap;
-    }
-    .stage-tab {
-      flex: 1 1 240px;
-      background: #FFFFFF;
-      border: 2px solid var(--border);
-      border-radius: 16px;
-      padding: 16px 20px;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      transition: all 0.16s ease;
-      text-align: left;
-    }
-    .stage-tab:hover { border-color: var(--navy); }
-    .stage-tab.active {
-      background: var(--navy);
-      border-color: var(--navy);
-      color: #FFFFFF;
-      box-shadow: 0 8px 20px rgba(15, 37, 68, 0.22);
-    }
-    .stage-tab-left { display: flex; align-items: center; gap: 12px; }
-    .stage-tab-icon { font-size: 1.8rem; }
-    .stage-tab-title { font-size: 1.18rem; font-weight: 800; }
-    .stage-tab-sub { font-size: 0.88rem; opacity: 0.82; font-weight: 600; }
-    .stage-tab-count {
-      background: rgba(15, 37, 68, 0.08);
-      color: var(--navy);
-      padding: 5px 12px;
-      border-radius: 10px;
-      font-weight: 800;
-      font-size: 0.95rem;
-    }
-    .stage-tab.active .stage-tab-count {
-      background: rgba(255, 255, 255, 0.2);
-      color: #FFFFFF;
-    }
-
-    /* ===== DEPARTMENT CARDS ===== */
-    .dept-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
-      gap: 18px;
-    }
-    .dept-card {
-      background: var(--card);
-      border: 2px solid var(--border);
-      border-radius: 16px;
-      padding: 22px;
-      cursor: pointer;
-      transition: all 0.16s ease;
-      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.04);
-    }
-    .dept-card:hover {
-      border-color: var(--navy);
-      transform: translateY(-2px);
-      box-shadow: 0 10px 22px rgba(15, 37, 68, 0.1);
-    }
-    .dept-card-top {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 10px;
-    }
-    .dept-card h3 { font-size: 1.24rem; font-weight: 800; color: var(--navy); margin-bottom: 4px; }
-    .dept-pct-pill {
-      background: var(--done-bg);
-      color: var(--done-fg);
-      font-weight: 800;
-      font-size: 1.02rem;
-      padding: 4px 10px;
-      border-radius: 10px;
-      white-space: nowrap;
-    }
-    .dept-card .head { font-size: 1.02rem; color: var(--muted); font-weight: 600; margin-bottom: 14px; }
-    .progress-bar {
-      width: 100%; height: 12px; background: #E2E8F0;
-      border-radius: 999px; overflow: hidden; margin-bottom: 12px;
-    }
-    .progress-fill {
-      height: 100%;
-      background: linear-gradient(90deg, #16A34A, #22C55E);
-      transition: width 0.3s ease;
-    }
-    .dept-badges { display: flex; gap: 10px; flex-wrap: wrap; font-size: 0.94rem; font-weight: 700; }
-    .mini-stat { padding: 5px 11px; border-radius: 8px; }
-    .ms-done { background: var(--done-bg); color: var(--done-fg); }
-    .ms-prog { background: var(--prog-bg); color: var(--prog-fg); }
-    .ms-scope { background: #F1F5F9; color: #475569; }
-
-    /* ===== EMAKTAB-STYLE WEEKLY SCHEDULE GRID ===== */
-    .week-nav-bar {
-      background: #fff;
-      border: 2px solid var(--border);
-      border-radius: 14px;
-      padding: 14px 18px;
-      margin-bottom: 16px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-    .week-nav-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-    .w-arrow-btn {
-      width: 40px; height: 40px; border-radius: 10px;
-      border: 1.5px solid #CBD5E1; background: #F8FAFC;
-      color: var(--navy); font-size: 1.1rem; font-weight: 900; cursor: pointer;
-    }
-    .w-arrow-btn:hover { background: var(--navy); color: #fff; }
-    .week-range-title { font-size: 1.24rem; font-weight: 800; color: var(--navy); padding: 0 6px; }
-    .week-summary-text { font-size: 0.94rem; color: var(--muted); font-weight: 600; }
-    .week-summary-text strong.c-done { color: var(--done-fg); }
-    .week-summary-text strong.c-prog { color: var(--prog-fg); }
-
-    .week-submodes { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-    .submode-btn {
-      border: 1.5px solid #CBD5E1;
-      background: #F8FAFC;
-      color: var(--navy);
-      padding: 9px 14px;
-      border-radius: 10px;
-      font-size: 0.92rem;
-      font-weight: 700;
-      cursor: pointer;
-      transition: all 0.14s ease;
-    }
-    .submode-btn:hover { border-color: var(--navy); }
-    .submode-btn.active { background: #0284C7; color: #fff; border-color: #0284C7; }
-
-    .btn-regular-toggle {
-      border: 2px solid #0F766E;
-      background: #F0FDFA;
-      color: #0F766E;
-      padding: 9px 15px;
-      border-radius: 10px;
-      font-size: 0.94rem;
-      font-weight: 800;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-    }
-    .btn-regular-toggle.open {
-      background: #0F766E;
-      color: #FFFFFF;
-    }
-
-    /* Collapsible Regular / Undated Drawer */
-    .regular-drawer {
-      background: #FFFFFF;
-      border: 2px solid #0F766E;
-      border-radius: 16px;
-      padding: 18px 20px;
-      margin-bottom: 18px;
-      box-shadow: 0 6px 20px rgba(15, 118, 110, 0.12);
-    }
-    .regular-drawer-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 14px;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .regular-drawer-head h3 { font-size: 1.15rem; font-weight: 800; color: #0F766E; }
-    .regular-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-      gap: 12px;
-    }
-    .reg-card {
-      background: #F8FAFC;
-      border: 1.5px solid #CBD5E1;
-      border-left: 6px solid #0F766E;
-      border-radius: 11px;
-      padding: 13px 15px;
-      cursor: pointer;
-      transition: all 0.14s ease;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .reg-card:hover { transform: translateY(-2px); box-shadow: 0 6px 14px rgba(0,0,0,0.07); }
-    .reg-card.st-card-done { background: var(--done-card); border-color: var(--done-bd); border-left-color: #16A34A; }
-    .reg-card.st-card-prog { background: var(--prog-card); border-color: var(--prog-bd); border-left-color: #2563EB; }
-    .reg-card.st-card-hold { background: var(--hold-card); border-color: var(--hold-bd); border-left-color: #D97706; }
-    .reg-card.st-card-fail { background: var(--fail-card); border-color: var(--fail-bd); border-left-color: #DC2626; }
-    .reg-card-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-    .reg-term { font-size: 0.82rem; font-weight: 800; color: #0F766E; }
-    .reg-title { font-size: 1rem; font-weight: 800; color: var(--navy); }
-    .reg-resp { font-size: 0.86rem; color: var(--muted); font-weight: 600; }
-
-    /* 7-Day Grid */
-    .week-grid-scroll { overflow-x: auto; padding-bottom: 6px; }
-    .week-grid {
-      display: grid;
-      grid-template-columns: repeat(7, minmax(168px, 1fr));
-      gap: 8px;
-      min-width: 1180px;
-      margin-bottom: 16px;
-    }
-    .day-col {
-      background: #E2E8F0;
-      border-radius: 12px;
-      overflow: hidden;
-      display: flex;
-      flex-direction: column;
-      min-height: 230px;
-      border: 1.5px solid #CBD5E1;
-    }
-    .day-col.today-col {
-      border: 2.5px solid #2563EB;
-      box-shadow: 0 4px 14px rgba(37, 99, 235, 0.16);
-    }
-    .day-col-header {
-      background: #475569;
-      color: #fff;
-      padding: 9px 10px;
-      text-align: center;
-      font-weight: 800;
-      font-size: 0.95rem;
-    }
-    .day-col-header.weekend { background: #DC2626; }
-    .day-col-header.today-head { background: #1D4ED8; }
-    .day-col-body {
-      padding: 8px;
-      display: flex;
-      flex-direction: column;
-      gap: 8px;
-      flex: 1;
-    }
-    .day-empty-slot {
-      flex: 1; display: flex; align-items: center; justify-content: center;
-      color: #94A3B8; font-size: 0.85rem; font-weight: 600; min-height: 80px;
-    }
-
-    /* Compact Clickable Event Card inside Grid */
-    .sched-card {
-      background: #FFFFFF;
-      border: 1.5px solid #CBD5E1;
-      border-left: 5px solid var(--navy);
-      border-radius: 9px;
-      padding: 10px 11px;
-      box-shadow: 0 2px 5px rgba(0,0,0,0.05);
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-      cursor: pointer;
-      transition: transform 0.12s ease, box-shadow 0.12s ease;
-    }
-    .sched-card:hover {
-      transform: translateY(-2px);
-      box-shadow: 0 6px 14px rgba(15, 37, 68, 0.15);
-    }
-    .sched-card.st-card-done { background: var(--done-card); border-color: var(--done-bd); border-left-color: #16A34A; }
-    .sched-card.st-card-prog { background: var(--prog-card); border-color: var(--prog-bd); border-left-color: #2563EB; }
-    .sched-card.st-card-hold { background: var(--hold-card); border-color: var(--hold-bd); border-left-color: #D97706; }
-    .sched-card.st-card-fail { background: var(--fail-card); border-color: var(--fail-bd); border-left-color: #DC2626; }
-
-    .sched-short-title {
-      font-size: 0.95rem;
-      font-weight: 800;
-      color: var(--navy);
-      line-height: 1.3;
-    }
-    .sched-card.st-card-done .sched-short-title { color: #166534; }
-    .sched-resp { font-size: 0.82rem; color: var(--muted); font-weight: 600; }
-    .sched-bottom-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-      margin-top: 2px;
-    }
-    .sched-status-pill {
-      font-size: 0.74rem;
-      font-weight: 800;
-      padding: 2px 8px;
-      border-radius: 6px;
-      border: 1px solid transparent;
-    }
-    .media-pin {
-      font-size: 0.85rem;
-      background: #FEF3C7;
-      color: #92400E;
-      padding: 1px 6px;
-      border-radius: 6px;
-      font-weight: 800;
-    }
-
-    .st-done { background: var(--done-bg); color: var(--done-fg); border-color: var(--done-bd); }
-    .st-prog { background: var(--prog-bg); color: var(--prog-fg); border-color: var(--prog-bd); }
-    .st-plan { background: var(--plan-bg); color: var(--plan-fg); border-color: var(--plan-bd); }
-    .st-hold { background: var(--hold-bg); color: var(--hold-fg); border-color: var(--hold-bd); }
-    .st-fail { background: var(--fail-bg); color: var(--fail-fg); border-color: var(--fail-bd); }
-
-    /* ===== TASK DETAIL + PHOTO/VIDEO MODAL ===== */
-    .modal-backdrop {
-      position: fixed;
-      inset: 0;
-      background: rgba(15, 23, 42, 0.68);
-      z-index: 100;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 18px;
-      backdrop-filter: blur(2px);
-    }
-    .modal-box {
-      background: #FFFFFF;
-      width: 100%;
-      max-width: 720px;
-      max-height: 90vh;
-      overflow-y: auto;
-      border-radius: 20px;
-      padding: 26px 28px;
-      box-shadow: 0 24px 60px rgba(0,0,0,0.35);
-      border-top: 7px solid var(--navy);
-      position: relative;
-    }
-    .modal-close {
-      position: absolute;
-      top: 18px;
-      right: 18px;
-      width: 40px;
-      height: 40px;
-      border-radius: 10px;
-      border: 1.5px solid #CBD5E1;
-      background: #F8FAFC;
-      color: var(--navy);
-      font-size: 1.3rem;
-      font-weight: 900;
-      cursor: pointer;
-    }
-    .modal-close:hover { background: var(--crimson); color: #fff; border-color: var(--crimson); }
-    .modal-badges {
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-      margin-bottom: 12px;
-      padding-right: 44px;
-    }
-    .m-badge {
-      padding: 5px 12px;
-      border-radius: 8px;
-      font-size: 0.9rem;
-      font-weight: 800;
-    }
-    .m-date { background: #FEF2F2; color: var(--crimson); border: 1px solid #FECACA; }
-    .m-stage { background: #EFF6FF; color: #1E40AF; }
-    .modal-short-title {
-      font-size: 1.45rem;
-      font-weight: 800;
-      color: var(--navy);
-      margin-bottom: 12px;
-      line-height: 1.3;
-    }
-    .modal-full-desc {
-      background: #F8FAFC;
-      border: 1.5px solid #E2E8F0;
-      border-radius: 12px;
-      padding: 15px 17px;
-      font-size: 1.08rem;
-      color: var(--text);
-      margin-bottom: 16px;
-      line-height: 1.55;
-    }
-    .modal-info-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-      gap: 12px;
-      margin-bottom: 18px;
-    }
-    .info-cell {
-      background: #F8FAFC;
-      padding: 11px 14px;
-      border-radius: 10px;
-      border: 1px solid #E2E8F0;
-    }
-    .info-cell span { display: block; font-size: 0.82rem; color: var(--muted); font-weight: 700; }
-    .info-cell strong { font-size: 1rem; color: var(--navy); }
-
-    .report-section {
-      border-top: 2px solid #E2E8F0;
-      padding-top: 16px;
-      margin-top: 8px;
-    }
-    .report-section h4 {
-      font-size: 1.1rem;
-      font-weight: 800;
-      color: var(--navy);
-      margin-bottom: 10px;
-    }
-    .report-embed {
-      width: 100%;
-      height: 380px;
-      border: 1.5px solid #CBD5E1;
-      border-radius: 12px;
-      background: #0F172A;
-      margin-bottom: 10px;
-    }
-    .btn-open-report {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      background: var(--navy);
-      color: #fff;
-      text-decoration: none;
-      padding: 12px 20px;
-      border-radius: 12px;
-      font-weight: 800;
-      font-size: 1rem;
-    }
-    .btn-open-report:hover { background: var(--navy-light); }
-    .no-report-note {
-      background: #F8FAFC;
-      border: 1.5px dashed #CBD5E1;
-      border-radius: 12px;
-      padding: 14px;
-      color: var(--muted);
-      font-size: 0.96rem;
-      font-weight: 600;
-      text-align: center;
-    }
-
-    /* ===== RATING LEADERBOARD VIEW ===== */
-    .rating-columns {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
-      gap: 24px;
-    }
-    .rating-box {
-      background: var(--card);
-      border: 2px solid var(--border);
-      border-radius: 18px;
-      padding: 22px;
-      box-shadow: 0 4px 14px rgba(15, 37, 68, 0.05);
-    }
-    .rating-box-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      padding-bottom: 14px;
-      margin-bottom: 16px;
-      border-bottom: 2px solid #E2E8F0;
-      gap: 10px;
-    }
-    .rating-box-header h3 { font-size: 1.3rem; font-weight: 800; color: var(--navy); }
-    .avg-badge {
-      background: var(--navy);
-      color: #fff;
-      padding: 6px 12px;
-      border-radius: 10px;
-      font-size: 0.95rem;
-      font-weight: 800;
-      white-space: nowrap;
-    }
-    .rating-row {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      padding: 14px;
-      border-radius: 14px;
-      border: 1.5px solid #E2E8F0;
-      margin-bottom: 12px;
-      cursor: pointer;
-      transition: all 0.15s ease;
-      background: #F8FAFC;
-    }
-    .rating-row:last-child { margin-bottom: 0; }
-    .rating-row:hover {
-      background: #EFF6FF;
-      border-color: var(--navy);
-      transform: translateX(3px);
-    }
-    .rank-medal {
-      width: 42px; height: 42px; border-radius: 12px;
-      display: flex; align-items: center; justify-content: center;
-      font-size: 1.2rem; font-weight: 900; flex-shrink: 0;
-      background: #E2E8F0; color: var(--navy);
-    }
-    .rank-1 { background: #FEF3C7; color: #B45309; border: 2px solid #F59E0B; }
-    .rank-2 { background: #F1F5F9; color: #334155; border: 2px solid #94A3B8; }
-    .rank-3 { background: #FFEDD5; color: #9A3412; border: 2px solid #FB923C; }
-
-    .rating-info { flex: 1; min-width: 0; }
-    .rating-dept-name { font-size: 1.08rem; font-weight: 800; color: var(--navy); }
-    .rating-head-name { font-size: 0.92rem; color: var(--muted); font-weight: 600; margin-bottom: 8px; }
-    .rating-bar-bg { width: 100%; height: 10px; background: #E2E8F0; border-radius: 999px; overflow: hidden; }
-    .rating-bar-fill { height: 100%; background: linear-gradient(90deg, #16A34A, #22C55E); }
-    .rating-score { text-align: right; flex-shrink: 0; }
-    .rating-pct { font-size: 1.35rem; font-weight: 900; color: var(--done-fg); line-height: 1.1; }
-    .rating-frac { font-size: 0.88rem; color: var(--muted); font-weight: 700; margin-top: 3px; }
-
-    .empty-state {
-      background: #fff;
-      border: 1.5px dashed var(--border);
-      border-radius: 16px;
-      text-align: center;
-      padding: 40px 20px;
-      color: var(--muted);
-      font-size: 1.05rem;
-      font-weight: 600;
-    }
-
-    @media (max-width: 760px) {
-      .rating-columns { grid-template-columns: 1fr; }
-    }
-  </style>
+  <!-- Векторные иконки Lucide -->
+  <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js" defer></script>
 </head>
 <body>
+  <!-- Глобальный индикатор загрузки -->
+  <div id="globalLoader" class="global-loader hidden" aria-hidden="true">
+    <div class="global-loader-bar"></div>
+  </div>
 
-<!-- ===== SCREEN 1: PIN LOGIN ===== -->
-<div id="loginScreen">
-  <div class="login-card">
-    <svg class="login-logo" viewBox="0 0 120 136" xmlns="http://www.w3.org/2000/svg">
-      <path d="M60 4 L112 22 L106 86 C103 110 84 124 60 132 C36 124 17 110 14 86 L8 22 Z" fill="#0F2544" stroke="#E2E8F0" stroke-width="5"/>
-      <path d="M60 12 L103 27 L98 84 C95 104 79 116 60 123 C41 116 25 104 22 84 L17 27 Z" fill="#C8102E"/>
-      <text x="60" y="34" text-anchor="middle" fill="#FFFFFF" font-family="Arial, sans-serif" font-size="11" font-weight="700">since 2020</text>
-      <path d="M35 44 Q48 40 59 47 L59 68 Q48 61 35 65 Z" fill="#FFFFFF"/>
-      <path d="M85 44 Q72 40 61 47 L61 68 Q72 61 85 65 Z" fill="#FFFFFF"/>
-      <text x="60" y="96" text-anchor="middle" fill="#FFFFFF" font-family="Arial, sans-serif" font-size="28" font-weight="900">NGS</text>
-      <text x="60" y="112" text-anchor="middle" fill="#FFFFFF" font-family="Arial, sans-serif" font-size="11" font-weight="700">school</text>
-    </svg>
-    <h1>NEW GENERATION SCHOOL</h1>
-    <p>Введите PIN-код для входа</p>
+  <!-- Контейнер всплывающих уведомлений -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-    <div class="pin-dots" id="pinDots">
-      <div class="pin-dot"></div>
-      <div class="pin-dot"></div>
-      <div class="pin-dot"></div>
-      <div class="pin-dot"></div>
+  <!-- ===== ЭКРАН ВХОДА ===== -->
+  <section id="loginScreen" class="login-screen">
+    <div class="login-card">
+      <div class="login-brand">
+        <img src="assets/icon.svg" alt="NGS" class="login-logo" />
+        <h1>NEW GENERATION SCHOOL</h1>
+        <p>Платформа мониторинга и планов</p>
+      </div>
+
+      <div id="loginError" class="form-error hidden" role="alert">
+        <i data-lucide="alert-circle"></i>
+        <span></span>
+      </div>
+
+      <form id="loginForm" autocomplete="off">
+        <div class="form-group">
+          <label for="loginInput">Логин</label>
+          <div class="input-icon-wrap">
+            <i data-lucide="user"></i>
+            <input id="loginInput" name="login" type="text" class="input" placeholder="Введите логин" required autocomplete="username" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="pinInput">PIN-код</label>
+          <div class="input-icon-wrap">
+            <i data-lucide="key-round"></i>
+            <input id="pinInput" name="pin" type="password" inputmode="numeric" class="input" placeholder="Введите PIN-код" required autocomplete="current-password" />
+          </div>
+        </div>
+
+        <button id="loginSubmitBtn" type="submit" class="btn btn-primary btn-lg">
+          <i data-lucide="log-in"></i>
+          <span>Войти</span>
+        </button>
+      </form>
     </div>
-    <div class="pin-error" id="pinError"></div>
 
-    <div class="keypad">
-      <button class="key-btn" onclick="pressDigit('1')">1</button>
-      <button class="key-btn" onclick="pressDigit('2')">2</button>
-      <button class="key-btn" onclick="pressDigit('3')">3</button>
-      <button class="key-btn" onclick="pressDigit('4')">4</button>
-      <button class="key-btn" onclick="pressDigit('5')">5</button>
-      <button class="key-btn" onclick="pressDigit('6')">6</button>
-      <button class="key-btn" onclick="pressDigit('7')">7</button>
-      <button class="key-btn" onclick="pressDigit('8')">8</button>
-      <button class="key-btn" onclick="pressDigit('9')">9</button>
-      <button class="key-btn action clear" onclick="clearPin()">Сброс</button>
-      <button class="key-btn" onclick="pressDigit('0')">0</button>
-      <button class="key-btn action" onclick="backspacePin()">⌫</button>
+    <!-- Подсказка установки PWA на экран «Домой» -->
+    <div id="pwaBanner" class="pwa-banner pwa-banner-login hidden">
+      <div class="pwa-banner-content">
+        <i data-lucide="smartphone"></i>
+        <div>
+          <div class="pwa-banner-title">Установите NGS Portal на экран «Домой»</div>
+          <div id="pwaBannerText"></div>
+          <button id="pwaInstallBtn" type="button" class="btn btn-primary btn-sm hidden" style="margin-top: 8px;">
+            <i data-lucide="download"></i>
+            <span>Установить</span>
+          </button>
+        </div>
+      </div>
+      <button id="pwaDismissBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Закрыть подсказку">
+        <i data-lucide="x"></i>
+      </button>
+    </div>
+  </section>
+
+  <!-- ===== РАБОЧЕЕ ПРОСТРАНСТВО ===== -->
+  <div id="appShell" class="hidden">
+    <header class="app-header">
+      <div class="header-inner">
+        <div class="brand-block">
+          <img src="assets/icon.svg" alt="NGS" class="brand-logo" />
+          <div>
+            <div class="brand-title">NEW GENERATION SCHOOL</div>
+            <div class="brand-subtitle">г. Фергана • 2026–2027</div>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <div class="user-chip">
+            <span id="headerUserName" class="user-name"></span>
+            <span id="headerRoleBadge" class="badge badge-navy"></span>
+            <select id="roleSwitcher" class="select hidden" style="padding: 2px 8px; font-size: 0.78rem; width: auto;"></select>
+          </div>
+
+          <button id="refreshBtn" type="button" class="btn btn-secondary btn-sm">
+            <i data-lucide="refresh-cw"></i>
+            <span>Обновить</span>
+          </button>
+
+          <button id="logoutBtn" type="button" class="btn btn-ghost btn-sm">
+            <i data-lucide="log-out"></i>
+            <span>Выйти</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <nav class="nav-bar">
+      <div id="navTabs" class="nav-inner">
+        <button type="button" class="nav-tab active" data-tab="overview">
+          <i data-lucide="layout-dashboard"></i>
+          <span>Обзор и планы</span>
+        </button>
+        <button type="button" class="nav-tab hidden" data-tab="adminPlans" data-admin-only="true">
+          <i data-lucide="clipboard-list"></i>
+          <span>Управление планом</span>
+        </button>
+        <button type="button" class="nav-tab hidden" data-tab="adminUsers" data-admin-only="true">
+          <i data-lucide="users"></i>
+          <span>Сотрудники и доступ</span>
+        </button>
+      </div>
+    </nav>
+
+    <main class="main-content">
+      <section id="tabOverview"></section>
+      <section id="tabAdminPlans" class="hidden"></section>
+      <section id="tabAdminUsers" class="hidden"></section>
+    </main>
+  </div>
+
+  <!-- ===== МОДАЛЬНОЕ ОКНО: ЗАГРУЗКА ФОТООТЧЁТА (УЧИТЕЛЬ) ===== -->
+  <div id="photoUploadModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">Загрузка фотоотчёта</h3>
+          <p id="photoUploadEventTitle" class="section-subtitle"></p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="photoUploadModal">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <form id="photoUploadForm">
+        <div class="form-group">
+          <label for="photoFileInput">Фотографии (камера или галерея, до 10 шт.)</label>
+          <input id="photoFileInput" type="file" accept="image/*" multiple class="input" required />
+          <p id="photoPreviewInfo" class="section-subtitle" style="margin-top: 6px;"></p>
+        </div>
+        <div class="form-group">
+          <label for="photoTeacherNote">Комментарий к отчёту (необязательно)</label>
+          <textarea id="photoTeacherNote" class="textarea" placeholder="Краткий итог мероприятия..."></textarea>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-secondary" data-close-modal="photoUploadModal">Отмена</button>
+          <button id="photoSubmitBtn" type="submit" class="btn btn-primary">
+            <i data-lucide="upload"></i>
+            <span>Отправить фотоотчёт</span>
+          </button>
+        </div>
+      </form>
     </div>
   </div>
-</div>
 
-<!-- ===== SCREEN 2: DIRECTOR DASHBOARD ===== -->
-<div id="appShell">
-  <header>
-    <div class="header-inner">
-      <div class="brand">
-        <svg class="brand-logo" viewBox="0 0 120 136" xmlns="http://www.w3.org/2000/svg">
-          <path d="M60 4 L112 22 L106 86 C103 110 84 124 60 132 C36 124 17 110 14 86 L8 22 Z" fill="#0F2544" stroke="#FFFFFF" stroke-width="5"/>
-          <path d="M60 12 L103 27 L98 84 C95 104 79 116 60 123 C41 116 25 104 22 84 L17 27 Z" fill="#C8102E"/>
-          <text x="60" y="34" text-anchor="middle" fill="#FFFFFF" font-family="Arial, sans-serif" font-size="11" font-weight="700">since 2020</text>
-          <path d="M35 44 Q48 40 59 47 L59 68 Q48 61 35 65 Z" fill="#FFFFFF"/>
-          <path d="M85 44 Q72 40 61 47 L61 68 Q72 61 85 65 Z" fill="#FFFFFF"/>
-          <text x="60" y="96" text-anchor="middle" fill="#FFFFFF" font-family="Arial, sans-serif" font-size="28" font-weight="900">NGS</text>
-          <text x="60" y="112" text-anchor="middle" fill="#FFFFFF" font-family="Arial, sans-serif" font-size="11" font-weight="700">school</text>
-        </svg>
-        <div class="brand-title">
-          <h1>NEW GENERATION SCHOOL</h1>
-          <p>Директор: Акопджанова Г.А.</p>
-        </div>
+  <!-- ===== МОДАЛЬНОЕ ОКНО: МАССОВОЕ ДОБАВЛЕНИЕ СПИСКОМ (АДМИН) ===== -->
+  <div id="bulkEventsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title">Массовое добавление списком</h3>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="bulkEventsModal">
+          <i data-lucide="x"></i>
+        </button>
       </div>
-      <div class="header-actions">
-        <div class="sync-badge">
-          <span class="sync-dot loading" id="syncDot"></span>
-          <span id="syncText">Загрузка...</span>
+      <form id="bulkEventsForm">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="bulkCategory">Раздел</label>
+            <select id="bulkCategory" name="category" class="select" required>
+              <option value="Кафедры">Кафедры</option>
+              <option value="Проектные работы">Проектные работы</option>
+              <option value="Администрация">Администрация</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="bulkDepartment">Кафедра / Отдел</label>
+            <input id="bulkDepartment" name="department" type="text" class="input" placeholder="Например: Математика" required />
+          </div>
+          <div class="form-group">
+            <label for="bulkResponsibleSelect">Ответственный</label>
+            <select id="bulkResponsibleSelect" name="responsible_id" class="select" required></select>
+          </div>
+          <div class="form-group">
+            <label for="bulkDate">Общий срок</label>
+            <input id="bulkDate" name="date" type="date" class="input" required />
+          </div>
         </div>
-        <a class="btn btn-light" href="https://drive.google.com/drive/folders/1IkMcg6HkpqqqHeMbJF83ibmG2rXATciS" target="_blank" rel="noopener" style="text-decoration:none;">📁 Диск отчётов</a>
-        <button class="btn btn-light" onclick="loadData()">↻ Обновить</button>
-        <button class="btn btn-exit" onclick="logout()">Выйти</button>
-      </div>
+        <div class="form-group">
+          <label for="bulkTopics">Список тем (каждая тема с новой строки)</label>
+          <textarea id="bulkTopics" name="topics" class="textarea" rows="6" placeholder="Открытый урок в 5А классе&#10;Олимпиада по алгебре&#10;Неделя математики" required></textarea>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-secondary" data-close-modal="bulkEventsModal">Отмена</button>
+          <button type="submit" class="btn btn-primary">
+            <i data-lucide="list-plus"></i>
+            <span>Добавить списком</span>
+          </button>
+        </div>
+      </form>
     </div>
-  </header>
+  </div>
 
-  <main id="mainContent"></main>
-</div>
-
-<!-- ===== MODAL CONTAINER ===== -->
-<div id="modalRoot"></div>
-
-<script>
-  const API_URL = "https://script.google.com/macros/s/AKfycbzRSVp3WUTMLXTwFPHudrHTYCRwA6TehMDF8qyLDxYZX5tGxHhzu01dzmxvJp4BCIRq/exec";
-  const REPORTS_DRIVE_FOLDER = "https://drive.google.com/drive/folders/1IkMcg6HkpqqqHeMbJF83ibmG2rXATciS";
-  const DIRECTOR_PIN = "2020";
-
-  // Справочник подразделений с чистыми названиями и привязкой к ступени
-  const UNITS = [
-    // Кафедры — Младшая школа
-    { category: "Кафедры", stage: "Младшая школа", dept: "Кафедра филологии", head: "Батькаева Р.Л." },
-    { category: "Кафедры", stage: "Младшая школа", dept: "Кафедра точных наук", head: "Панкратова С.В." },
-    { category: "Кафедры", stage: "Вся школа", dept: "Кафедра ИТ", head: "Иззатилло Олимжанович" },
-    { category: "Кафедры", stage: "Вся школа", dept: "Кафедра иностранных языков", head: "Усмонова Н.У." },
-
-    // Кафедры — Старшая школа
-    { category: "Кафедры", stage: "Старшая школа", dept: "Кафедра филологии", head: "Морозова В.А." },
-    { category: "Кафедры", stage: "Старшая школа", dept: "Кафедра точных наук", head: "Шамсудинова Д.Г." },
-    { category: "Кафедры", stage: "Старшая школа", dept: "Кафедра естественных наук", head: "Динара Сатиевна" },
-
-    // Администрация
-    { category: "Административный отдел", stage: "Младшая школа", dept: "Зам. по ВР", head: "Туйчиева Ю.А." },
-    { category: "Административный отдел", stage: "Старшая школа", dept: "Зам. по ВР", head: "Юсупова Л.Т." },
-    { category: "Административный отдел", stage: "Вся школа", dept: "Зам. по УР", head: "Ахмедова Л.Т." },
-    { category: "Административный отдел", stage: "Вся школа", dept: "Отдел мониторинга", head: "Феруза Аскеровна" }
-  ];
-
-  const SHORT_DAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
-  const SHORT_MONTHS = ["янв.", "фев.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сен.", "окт.", "нояб.", "дек."];
-  const GEN_MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
-
-  function getMonday(d) {
-    const dt = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-    const day = dt.getDay();
-    const diff = day === 0 ? -6 : 1 - day;
-    dt.setDate(dt.getDate() + diff);
-    return dt;
-  }
-
-  let pinBuffer = "";
-  let currentRenderedEvents = {}; // map by uid for modal opening
-  let state = {
-    school: [],
-    projects: [],
-    view: "home",               // "home" | "section" | "dept" | "rating"
-    section: null,              // "kafedry" | "projects" | "admin"
-    activeStage: "Младшая школа", // "Младшая школа" | "Старшая школа"
-    dept: null,
-    deptStage: null,
-    prevView: "section",
-    showRegularDrawer: false,
-    weekSubMode: "single",      // "single" | "multi"
-    weekStart: getMonday(new Date())
-  };
-
-  // ===== PIN KEYPAD =====
-  function updatePinDots(isError = false) {
-    const dots = document.querySelectorAll("#pinDots .pin-dot");
-    dots.forEach((d, i) => {
-      d.className = "pin-dot" + (i < pinBuffer.length ? " filled" : "") + (isError ? " error" : "");
-    });
-  }
-  function pressDigit(d) {
-    if (pinBuffer.length >= 4) return;
-    document.getElementById("pinError").textContent = "";
-    pinBuffer += d;
-    updatePinDots();
-    if (pinBuffer.length === 4) setTimeout(checkPin, 120);
-  }
-  function backspacePin() {
-    pinBuffer = pinBuffer.slice(0, -1);
-    document.getElementById("pinError").textContent = "";
-    updatePinDots();
-  }
-  function clearPin() {
-    pinBuffer = "";
-    document.getElementById("pinError").textContent = "";
-    updatePinDots();
-  }
-  function checkPin() {
-    if (pinBuffer !== DIRECTOR_PIN) {
-      updatePinDots(true);
-      document.getElementById("pinError").textContent = "Неверный PIN-код. Попробуйте снова.";
-      setTimeout(() => { pinBuffer = ""; updatePinDots(); }, 700);
-      return;
-    }
-    state.view = "home";
-    document.getElementById("loginScreen").style.display = "none";
-    document.getElementById("appShell").style.display = "block";
-    loadData();
-  }
-  function logout() {
-    pinBuffer = "";
-    updatePinDots();
-    closeModal();
-    document.getElementById("appShell").style.display = "none";
-    document.getElementById("loginScreen").style.display = "flex";
-  }
-  document.addEventListener("keydown", (e) => {
-    if (document.getElementById("loginScreen").style.display !== "none") {
-      if (e.key >= "0" && e.key <= "9") pressDigit(e.key);
-      else if (e.key === "Backspace") backspacePin();
-      else if (e.key === "Escape") clearPin();
-    } else if (e.key === "Escape") {
-      closeModal();
-    }
-  });
-
-  // ===== HELPERS =====
-  function escapeHtml(str) {
-    return String(str ?? "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
-  function setSync(status, text) {
-    const dot = document.getElementById("syncDot");
-    const lbl = document.getElementById("syncText");
-    dot.className = "sync-dot " + (status === "ok" ? "" : status);
-    lbl.textContent = text;
-  }
-
-  function statusClass(st) {
-    if (st === "Выполнено") return "st-done";
-    if (st === "В работе") return "st-prog";
-    if (st === "Перенесено") return "st-hold";
-    if (st === "Отменено" || st === "Не выполнено") return "st-fail";
-    return "st-plan";
-  }
-
-  function cardBorderClass(st) {
-    if (st === "Выполнено") return "st-card-done";
-    if (st === "В работе") return "st-card-prog";
-    if (st === "Перенесено") return "st-card-hold";
-    if (st === "Отменено" || st === "Не выполнено") return "st-card-fail";
-    return "";
-  }
-
-  function makeShortTitle(row, isProject) {
-    const explicit = (row["Кратко"] || "").trim();
-    if (explicit) return explicit;
-    const full = (isProject ? row["Название / Тема проекта"] : row["Мероприятие"]) || "";
-    return full.length > 36 ? full.slice(0, 34).trim() + "…" : full;
-  }
-
-  // ===== DATE PARSER & FORMATTER =====
-  function toDateKey(dt) {
-    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
-  }
-
-  function formatDisplayDate(dateStr) {
-    if (!dateStr) return "Без даты";
-    const s = String(dateStr).trim();
-    if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
-      const dt = new Date(s);
-      if (!isNaN(dt.getTime())) {
-        return `${String(dt.getDate()).padStart(2, "0")}.${String(dt.getMonth() + 1).padStart(2, "0")}.${dt.getFullYear()}`;
-      }
-    }
-    return s;
-  }
-
-  function academicYearForMonth(month1to12) {
-    return month1to12 >= 8 ? 2026 : 2027;
-  }
-
-  function extractDateKeys(dateStr) {
-    if (!dateStr) return [];
-    const s = String(dateStr).trim();
-
-    // Поддержка ISO-дат от Google Таблиц (когда ячейка отформатирована как Дата, напр. 12.11 -> 2026-11-11T19:00:00.000Z)
-    if (/^\d{4}-\d{2}-\d{2}T/.test(s)) {
-      const dt = new Date(s);
-      if (!isNaN(dt.getTime())) {
-        return [toDateKey(dt)];
-      }
-    }
-
-    const fullRange = s.match(/(\d{1,2})\.(\d{1,2})\.(\d{4})\s*[–\-—]\s*(\d{1,2})\.(\d{1,2})\.(\d{4})/);
-    if (fullRange) {
-      return expandDateRange(
-        new Date(+fullRange[3], +fullRange[2] - 1, +fullRange[1]),
-        new Date(+fullRange[6], +fullRange[5] - 1, +fullRange[4])
-      );
-    }
-    const fullSingle = s.match(/(\d{1,2})\.(\d{1,2})\.(\d{4})/);
-    if (fullSingle) {
-      return [toDateKey(new Date(+fullSingle[3], +fullSingle[2] - 1, +fullSingle[1]))];
-    }
-
-    const dmRange = s.match(/(\d{1,2})\.(\d{1,2})\s*[–\-—]\s*(\d{1,2})\.(\d{1,2})/);
-    if (dmRange) {
-      const d1 = +dmRange[1], m1 = +dmRange[2];
-      const d2 = +dmRange[3], m2 = +dmRange[4];
-      return expandDateRange(
-        new Date(academicYearForMonth(m1), m1 - 1, d1),
-        new Date(academicYearForMonth(m2), m2 - 1, d2)
-      );
-    }
-
-    const dmSingle = s.match(/(?:^|\D)(\d{1,2})\.(\d{1,2})(?:\D|$)/);
-    if (dmSingle) {
-      const d = +dmSingle[1], m = +dmSingle[2];
-      if (d >= 1 && d <= 31 && m >= 1 && m <= 12) {
-        return [toDateKey(new Date(academicYearForMonth(m), m - 1, d))];
-      }
-    }
-
-    return [];
-  }
-
-  function expandDateRange(start, end) {
-    const keys = [];
-    if (isNaN(start.getTime()) || isNaN(end.getTime()) || end < start) return keys;
-    const cur = new Date(start);
-    let safety = 0;
-    while (cur <= end && safety < 62) {
-      keys.push(toDateKey(cur));
-      cur.setDate(cur.getDate() + 1);
-      safety++;
-    }
-    return keys;
-  }
-
-  // ===== DATA LOAD =====
-  async function loadData() {
-    setSync("loading", "Обновление...");
-    try {
-      const res = await fetch(API_URL + "?t=" + Date.now());
-      const data = await res.json();
-      if (!data.ok) throw new Error("Bad response");
-      state.school = data.school || [];
-      state.projects = data.projects || [];
-      setSync("ok", "Актуально");
-      render();
-    } catch (err) {
-      console.error(err);
-      setSync("error", "Нет связи");
-      document.getElementById("mainContent").innerHTML =
-        `<div class="empty-state">Не удалось загрузить данные. Нажмите «Обновить» или проверьте интернет.</div>`;
-    }
-  }
-
-  // ===== FILTERING BY STAGE & UNIT =====
-  function getUnitsForSectionAndStage(section, stage) {
-    const catName = section === "admin" ? "Административный отдел" : "Кафедры";
-    return UNITS.filter(u =>
-      u.category === catName && (u.stage === stage || u.stage === "Вся школа")
-    );
-  }
-
-  function getRowsForUnit(isProject, deptName, unitStage, viewStage) {
-    const source = isProject ? state.projects : state.school;
-    return source.filter(r => {
-      const rDept = (r["Подразделение"] || "").trim();
-      const rStage = (r["Ступень"] || "").trim();
-      if (rDept !== deptName) return false;
-      if (unitStage === "Вся школа") {
-        // Показываем задачи "Вся школа" + задачи конкретно этой ступени, если они есть
-        return rStage === "Вся школа" || rStage === viewStage || !rStage;
-      }
-      return rStage === unitStage;
-    });
-  }
-
-  // ===== BUILD RANKING FOR LEADERBOARD =====
-  function buildCategoryRanking(categoryName) {
-    const catUnits = UNITS.filter(u => u.category === categoryName);
-    return catUnits.map(u => {
-      const items = state.school.filter(r =>
-        (r["Подразделение"] || "").trim() === u.dept &&
-        (r["Ступень"] || "").trim() === u.stage
-      );
-      const total = items.length;
-      const done = items.filter(r => r["Статус"] === "Выполнено").length;
-      const prog = items.filter(r => r["Статус"] === "В работе").length;
-      const pct = total ? Math.round((done / total) * 100) : 0;
-      const headName = items.length && items[0]["Руководитель"] ? items[0]["Руководитель"] : u.head;
-      return { ...u, head: headName, total, done, prog, pct };
-    }).sort((a, b) => {
-      if (b.pct !== a.pct) return b.pct - a.pct;
-      if (b.done !== a.done) return b.done - a.done;
-      return b.prog - a.prog;
-    });
-  }
-
-  // ===== MODAL FOR TASK DETAILS + PHOTO/VIDEO REPORT =====
-  function openTaskModal(uid) {
-    const ev = currentRenderedEvents[uid];
-    if (!ev) return;
-
-    const st = ev.status || "В плане";
-    const reportUrl = (ev.report || "").trim();
-
-    let reportBlock = "";
-    if (reportUrl) {
-      const driveFileMatch = reportUrl.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/) ||
-                             reportUrl.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/);
-      const driveFolderMatch = reportUrl.match(/drive\.google\.com\/drive\/(?:u\/\d+\/)?folders\/([a-zA-Z0-9_-]+)/);
-      if (driveFileMatch) {
-        const previewUrl = `https://drive.google.com/file/d/${driveFileMatch[1]}/preview`;
-        reportBlock = `
-          <div class="report-section">
-            <h4>📸 Фото / видео отчёт</h4>
-            <iframe class="report-embed" src="${previewUrl}" allow="autoplay; fullscreen"></iframe>
-            <a class="btn-open-report" href="${escapeHtml(reportUrl)}" target="_blank" rel="noopener">
-              ↗ Открыть файл на Google Диске
-            </a>
-          </div>
-        `;
-      } else if (driveFolderMatch) {
-        const folderEmbedUrl = `https://drive.google.com/embeddedfolderview?id=${driveFolderMatch[1]}#grid`;
-        reportBlock = `
-          <div class="report-section">
-            <h4>📸 Фото / видео альбом (Google Диск)</h4>
-            <iframe class="report-embed" style="background:#fff;" src="${folderEmbedUrl}"></iframe>
-            <a class="btn-open-report" href="${escapeHtml(reportUrl)}" target="_blank" rel="noopener">
-              📁 Открыть папку с фото на Google Диске
-            </a>
-          </div>
-        `;
-      } else {
-        reportBlock = `
-          <div class="report-section">
-            <h4>📸 Фото / видео отчёт</h4>
-            <a class="btn-open-report" href="${escapeHtml(reportUrl)}" target="_blank" rel="noopener">
-              📎 Открыть фото / видео отчёт
-            </a>
-          </div>
-        `;
-      }
-    } else {
-      reportBlock = `
-        <div class="report-section">
-          <h4>📸 Фото / видео отчёт</h4>
-          <div class="no-report-note">Фото- или видеоотчёт по этому мероприятию пока не прикреплён.</div>
-        </div>
-      `;
-    }
-
-    document.getElementById("modalRoot").innerHTML = `
-      <div class="modal-backdrop" onclick="if(event.target===this) closeModal()">
-        <div class="modal-box">
-          <button class="modal-close" onclick="closeModal()">✕</button>
-
-          <div class="modal-badges">
-            <span class="m-badge m-date">📅 ${escapeHtml(ev.dates)}</span>
-            ${ev.stage ? `<span class="m-badge m-stage">${escapeHtml(ev.stage)}</span>` : ""}
-            <span class="m-badge ${statusClass(st)}">${escapeHtml(st)}</span>
-          </div>
-
-          <div class="modal-short-title">${escapeHtml(ev.shortTitle)}</div>
-          <div class="modal-full-desc">${escapeHtml(ev.fullTitle)}</div>
-
-          <div class="modal-info-grid">
-            <div class="info-cell">
-              <span>Подразделение</span>
-              <strong>${escapeHtml(ev.dept)}</strong>
-            </div>
-            <div class="info-cell">
-              <span>Ответственный</span>
-              <strong>${escapeHtml(ev.resp)}</strong>
-            </div>
-            ${ev.classes ? `
-              <div class="info-cell">
-                <span>Классы</span>
-                <strong>${escapeHtml(ev.classes)}</strong>
-              </div>
-            ` : ""}
-            ${ev.result ? `
-              <div class="info-cell">
-                <span>Ожидаемый результат</span>
-                <strong>${escapeHtml(ev.result)}</strong>
-              </div>
-            ` : ""}
-          </div>
-
-          ${reportBlock}
-        </div>
+  <!-- ===== МОДАЛЬНОЕ ОКНО: РЕДАКТИРОВАНИЕ МЕРОПРИЯТИЯ (АДМИН) ===== -->
+  <div id="editEventModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 class="modal-title">Редактирование мероприятия</h3>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="editEventModal">
+          <i data-lucide="x"></i>
+        </button>
       </div>
-    `;
-  }
-
-  function closeModal() {
-    document.getElementById("modalRoot").innerHTML = "";
-  }
-
-  // ===== EMAKTAB WEEKLY GRID + REGULAR DRAWER =====
-  function renderDepartmentSchedule(eventsList) {
-    currentRenderedEvents = {};
-    const map = {};
-    const regularEvents = [];
-
-    eventsList.forEach((ev, idx) => {
-      const uid = ev.id || `ev_${idx}`;
-      ev.uid = uid;
-      currentRenderedEvents[uid] = ev;
-
-      const keys = extractDateKeys(ev.dates);
-      if (keys.length) {
-        keys.forEach(k => {
-          if (!map[k]) map[k] = [];
-          map[k].push(ev);
-        });
-      } else {
-        regularEvents.push(ev);
-      }
-    });
-
-    const todayKey = toDateKey(new Date());
-    const startMon = new Date(state.weekStart);
-    const endSun = new Date(startMon);
-    endSun.setDate(startMon.getDate() + 6);
-
-    const rangeLabel = startMon.getMonth() === endSun.getMonth()
-      ? `${startMon.getDate()} — ${endSun.getDate()} ${GEN_MONTHS[endSun.getMonth()]} ${endSun.getFullYear()}`
-      : `${startMon.getDate()} ${SHORT_MONTHS[startMon.getMonth()]} — ${endSun.getDate()} ${SHORT_MONTHS[endSun.getMonth()]} ${endSun.getFullYear()}`;
-
-    // Статистика за неделю
-    const weekUniqueIds = new Set();
-    const weekUniqueEvents = [];
-    for (let i = 0; i < 7; i++) {
-      const d = new Date(startMon);
-      d.setDate(startMon.getDate() + i);
-      const k = toDateKey(d);
-      (map[k] || []).forEach(ev => {
-        if (!weekUniqueIds.has(ev.uid)) {
-          weekUniqueIds.add(ev.uid);
-          weekUniqueEvents.push(ev);
-        }
-      });
-    }
-    const wDone = weekUniqueEvents.filter(e => e.status === "Выполнено").length;
-    const wProg = weekUniqueEvents.filter(e => e.status === "В работе").length;
-
-    const buildOneWeekGrid = (mondayDate, showDayNames = true) => {
-      let cols = "";
-      for (let i = 0; i < 7; i++) {
-        const cur = new Date(mondayDate);
-        cur.setDate(mondayDate.getDate() + i);
-        const k = toDateKey(cur);
-        const isWeekend = i >= 5;
-        const isToday = k === todayKey;
-        const dayEvs = map[k] || [];
-
-        const headTitle = showDayNames
-          ? `${SHORT_DAYS[i]}, ${cur.getDate()} ${SHORT_MONTHS[cur.getMonth()]}`
-          : `${cur.getDate()} ${SHORT_MONTHS[cur.getMonth()]}`;
-
-        const headClass = isToday ? "today-head" : (isWeekend ? "weekend" : "");
-
-        const cards = dayEvs.length
-          ? dayEvs.map(ev => {
-              const st = ev.status || "В плане";
-              const hasReport = Boolean((ev.report || "").trim());
-              return `
-                <div class="sched-card ${cardBorderClass(st)}" onclick="openTaskModal('${escapeHtml(ev.uid)}')">
-                  <div class="sched-short-title">${escapeHtml(ev.shortTitle)}</div>
-                  <div class="sched-resp">${escapeHtml(ev.resp)}</div>
-                  <div class="sched-bottom-row">
-                    <span class="sched-status-pill ${statusClass(st)}">${escapeHtml(st)}</span>
-                    ${hasReport ? `<span class="media-pin" title="Есть фото/видео отчёт">📸 Отчёт</span>` : ""}
-                  </div>
-                </div>
-              `;
-            }).join("")
-          : `<div class="day-empty-slot">—</div>`;
-
-        cols += `
-          <div class="day-col ${isToday ? "today-col" : ""}">
-            <div class="day-col-header ${headClass}">${headTitle}</div>
-            <div class="day-col-body">${cards}</div>
+      <form id="editEventForm">
+        <input id="editEventId" name="event_id" type="hidden" />
+        <div class="form-group">
+          <label for="editEventTitle">Тема / Название мероприятия</label>
+          <input id="editEventTitle" name="short_title" type="text" class="input" required />
+        </div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="editEventCategory">Раздел</label>
+            <select id="editEventCategory" name="category" class="select" required>
+              <option value="Кафедры">Кафедры</option>
+              <option value="Проектные работы">Проектные работы</option>
+              <option value="Администрация">Администрация</option>
+            </select>
           </div>
-        `;
-      }
-      return `<div class="week-grid-scroll"><div class="week-grid">${cols}</div></div>`;
-    };
-
-    let gridsHtml = "";
-    if (state.weekSubMode === "single") {
-      gridsHtml = buildOneWeekGrid(startMon, true);
-    } else {
-      for (let w = 0; w < 4; w++) {
-        const mDate = new Date(startMon);
-        mDate.setDate(startMon.getDate() + w * 7);
-        gridsHtml += buildOneWeekGrid(mDate, w === 0);
-      }
-    }
-
-    const regularBtnHtml = regularEvents.length
-      ? `<button class="btn-regular-toggle ${state.showRegularDrawer ? "open" : ""}" onclick="toggleRegularDrawer()">
-           🔄 Регулярная и текущая работа (${regularEvents.length})
-         </button>`
-      : "";
-
-    const regularDrawerHtml = (regularEvents.length && state.showRegularDrawer)
-      ? `
-        <div class="regular-drawer">
-          <div class="regular-drawer-head">
-            <h3>🔄 Регулярные обязанности и задачи без точного числа (${regularEvents.length})</h3>
-            <button class="submode-btn" onclick="toggleRegularDrawer()">Свернуть ▲</button>
+          <div class="form-group">
+            <label for="editEventDepartment">Кафедра</label>
+            <input id="editEventDepartment" name="department" type="text" class="input" required />
           </div>
-          <div class="regular-grid">
-            ${regularEvents.map(ev => {
-              const st = ev.status || "В плане";
-              const hasReport = Boolean((ev.report || "").trim());
-              return `
-                <div class="reg-card ${cardBorderClass(st)}" onclick="openTaskModal('${escapeHtml(ev.uid)}')">
-                  <div class="reg-card-top">
-                    <span class="reg-term">⏱ ${escapeHtml(ev.dates)}</span>
-                    <span class="sched-status-pill ${statusClass(st)}">${escapeHtml(st)}</span>
-                  </div>
-                  <div class="reg-title">${escapeHtml(ev.shortTitle)}</div>
-                  <div class="reg-resp">${escapeHtml(ev.resp)} ${hasReport ? "• 📸 Есть отчёт" : ""}</div>
-                </div>
-              `;
-            }).join("")}
+          <div class="form-group">
+            <label for="editEventResponsible">Ответственный</label>
+            <select id="editEventResponsible" name="responsible_id" class="select" required></select>
+          </div>
+          <div class="form-group">
+            <label for="editEventDate">Срок</label>
+            <input id="editEventDate" name="date" type="date" class="input" required />
           </div>
         </div>
-      `
-      : "";
-
-    return `
-      <div class="week-nav-bar">
-        <div class="week-nav-left">
-          <button class="w-arrow-btn" title="Предыдущая неделя" onclick="shiftWeek(-7)">◀</button>
-          <button class="w-arrow-btn" title="Следующая неделя" onclick="shiftWeek(7)">▶</button>
-          <span class="week-range-title">${rangeLabel}</span>
-          <span class="week-summary-text">
-            (на неделе: <strong>${weekUniqueEvents.length}</strong> •
-            <strong class="c-done">${wDone} выполнено</strong>,
-            <strong class="c-prog">${wProg} в работе</strong>)
-          </span>
+        <div class="form-group">
+          <label for="editEventStatus">Статус</label>
+          <select id="editEventStatus" name="status" class="select">
+            <option value="Pending">В плане (Pending)</option>
+            <option value="В работе">В работе</option>
+            <option value="На проверке">На проверке</option>
+            <option value="Выполнено">Выполнено</option>
+            <option value="Перенесено">Перенесено</option>
+            <option value="Отклонено">Отклонено</option>
+          </select>
         </div>
-
-        <div class="week-submodes">
-          ${regularBtnHtml}
-          <button class="submode-btn" onclick="goCurrentWeek()">Текущая неделя</button>
-          <button class="submode-btn ${state.weekSubMode === "single" ? "active" : ""}" onclick="setWeekSubMode('single')">1 неделя</button>
-          <button class="submode-btn ${state.weekSubMode === "multi" ? "active" : ""}" onclick="setWeekSubMode('multi')">4 недели подряд</button>
+        <div class="form-actions">
+          <button type="button" class="btn btn-secondary" data-close-modal="editEventModal">Отмена</button>
+          <button type="submit" class="btn btn-primary">
+            <i data-lucide="save"></i>
+            <span>Сохранить изменения</span>
+          </button>
         </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===== МОДАЛЬНОЕ ОКНО: СБРОС PIN-КОДА (АДМИН) ===== -->
+  <div id="resetPinModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">Сброс PIN-кода</h3>
+          <p id="resetPinUserName" class="section-subtitle"></p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="resetPinModal">
+          <i data-lucide="x"></i>
+        </button>
       </div>
-
-      ${regularDrawerHtml}
-      ${gridsHtml}
-    `;
-  }
-
-  // ===== MAIN RENDER =====
-  function render() {
-    const main = document.getElementById("mainContent");
-
-    // 1. HOME VIEW (3 MAIN BUTTONS + FULL-WIDTH RATING)
-    if (state.view === "home") {
-      const kafTasks = state.school.filter(r => r["Категория"] === "Кафедры");
-      const admTasks = state.school.filter(r => r["Категория"] === "Административный отдел");
-      const prjTasks = state.projects;
-
-      const statLine = (arr) => {
-        const done = arr.filter(r => r["Статус"] === "Выполнено").length;
-        const prog = arr.filter(r => r["Статус"] === "В работе").length;
-        return `Всего: ${arr.length} • В работе: ${prog} • <strong>Выполнено: ${done}</strong>`;
-      };
-
-      main.innerHTML = `
-        <div class="director-welcome">
-          <h2>Выберите нужный раздел</h2>
-          <p>Нажмите на кнопку ниже для просмотра планов и статусов</p>
+      <form id="resetPinForm">
+        <input id="resetPinUserId" name="user_id" type="hidden" />
+        <div class="form-group">
+          <label for="resetPinInput">Новый PIN-код</label>
+          <input id="resetPinInput" name="newPin" type="password" inputmode="numeric" minlength="4" class="input" placeholder="Минимум 4 цифры (6 для админа/монитора)" required />
         </div>
-
-        <div class="big-menu-grid">
-          <button class="big-menu-btn" onclick="openSection('kafedry')">
-            <span class="big-menu-icon">📚</span>
-            <span class="big-menu-title">План работ по кафедрам</span>
-            <span class="big-menu-stats">${statLine(kafTasks)}</span>
-          </button>
-
-          <button class="big-menu-btn projects" onclick="openSection('projects')">
-            <span class="big-menu-icon">🚀</span>
-            <span class="big-menu-title">План работ по проектным работам</span>
-            <span class="big-menu-stats">${statLine(prjTasks)}</span>
-          </button>
-
-          <button class="big-menu-btn admin" onclick="openSection('admin')">
-            <span class="big-menu-icon">🏛️</span>
-            <span class="big-menu-title">План работ администрации</span>
-            <span class="big-menu-stats">${statLine(admTasks)}</span>
+        <div class="form-actions">
+          <button type="button" class="btn btn-secondary" data-close-modal="resetPinModal">Отмена</button>
+          <button type="submit" class="btn btn-danger">
+            <i data-lucide="key-round"></i>
+            <span>Сбросить PIN</span>
           </button>
         </div>
+      </form>
+    </div>
+  </div>
 
-        <div class="rating-banner-wrap">
-          <button class="banner-rating" onclick="openRating()">
-            <div class="banner-left">
-              <span class="banner-icon">🏆</span>
-              <div>
-                <div class="b-title">Рейтинг выполнения работ</div>
-                <div class="b-sub">Проценты выполнения по кафедрам и администрации</div>
-              </div>
-            </div>
-            <span class="b-arrow">Открыть рейтинг →</span>
-          </button>
-        </div>
-      `;
-      return;
-    }
-
-    // 2. RATING VIEW
-    if (state.view === "rating") {
-      const kafRank = buildCategoryRanking("Кафедры");
-      const admRank = buildCategoryRanking("Административный отдел");
-
-      const calcAvg = (list) => {
-        const tot = list.reduce((s, x) => s + x.total, 0);
-        const dn = list.reduce((s, x) => s + x.done, 0);
-        return tot ? Math.round((dn / tot) * 100) : 0;
-      };
-
-      const renderRankList = (list, catType) => list.map((item, idx) => {
-        const place = idx + 1;
-        const medalClass = place === 1 ? "rank-1" : place === 2 ? "rank-2" : place === 3 ? "rank-3" : "";
-        const medalText = place === 1 ? "🥇" : place === 2 ? "🥈" : place === 3 ? "🥉" : place;
-        const stageTag = item.stage === "Вся школа" ? "Вся школа" : item.stage;
-
-        return `
-          <div class="rating-row" onclick="openDeptFromRating('${escapeHtml(item.dept)}', '${escapeHtml(item.stage)}', '${catType}')">
-            <div class="rank-medal ${medalClass}">${medalText}</div>
-            <div class="rating-info">
-              <div class="rating-dept-name">${escapeHtml(item.dept)} • <span style="color:#475569;font-weight:600;font-size:0.92rem">${escapeHtml(stageTag)}</span></div>
-              <div class="rating-head-name">${escapeHtml(item.head)}</div>
-              <div class="rating-bar-bg">
-                <div class="rating-bar-fill" style="width:${item.pct}%"></div>
-              </div>
-            </div>
-            <div class="rating-score">
-              <div class="rating-pct">${item.pct}%</div>
-              <div class="rating-frac">${item.done} из ${item.total}</div>
-            </div>
-          </div>
-        `;
-      }).join("");
-
-      main.innerHTML = `
-        <div class="section-bar">
-          <button class="btn-back" onclick="goHome()">← Главное меню</button>
-          <div class="section-heading">
-            <h2>Рейтинг выполнения планов</h2>
-            <p>Нажмите на любую строку, чтобы открыть календарь подразделения</p>
-          </div>
-        </div>
-
-        <div class="rating-columns">
-          <div class="rating-box">
-            <div class="rating-box-header">
-              <h3>📚 Рейтинг кафедр</h3>
-              <span class="avg-badge">Среднее: ${calcAvg(kafRank)}%</span>
-            </div>
-            ${renderRankList(kafRank, "kafedry")}
-          </div>
-
-          <div class="rating-box">
-            <div class="rating-box-header">
-              <h3>🏛️ Рейтинг администрации</h3>
-              <span class="avg-badge">Среднее: ${calcAvg(admRank)}%</span>
-            </div>
-            ${renderRankList(admRank, "admin")}
-          </div>
-        </div>
-      `;
-      return;
-    }
-
-    // 3. SECTION VIEW WITH JUNIOR / SENIOR SCHOOL TABS
-    if (state.view === "section") {
-      const isProj = state.section === "projects";
-      let title = "План работ по кафедрам";
-      if (isProj) title = "План работ по проектным работам";
-      if (state.section === "admin") title = "План работ администрации";
-
-      const countForStage = (stName) => {
-        const units = getUnitsForSectionAndStage(state.section, stName);
-        return units.reduce((sum, u) => sum + getRowsForUnit(isProj, u.dept, u.stage, stName).length, 0);
-      };
-
-      const stageUnits = getUnitsForSectionAndStage(state.section, state.activeStage);
-      const cardsHtml = stageUnits.map(u => {
-        const items = getRowsForUnit(isProj, u.dept, u.stage, state.activeStage);
-        const total = items.length;
-        const done = items.filter(r => r["Статус"] === "Выполнено").length;
-        const prog = items.filter(r => r["Статус"] === "В работе").length;
-        const pct = total ? Math.round((done / total) * 100) : 0;
-        const actualHead = items.length && (items[0]["Руководитель"] || items[0]["Руководитель кафедры"])
-          ? (items[0]["Руководитель"] || items[0]["Руководитель кафедры"])
-          : u.head;
-
-        return `
-          <div class="dept-card" onclick="openDept('${escapeHtml(u.dept)}', '${escapeHtml(u.stage)}')">
-            <div class="dept-card-top">
-              <h3>${escapeHtml(u.dept)}</h3>
-              <span class="dept-pct-pill">${pct}%</span>
-            </div>
-            <div class="head">${escapeHtml(actualHead)}</div>
-            <div class="progress-bar"><div class="progress-fill" style="width:${pct}%"></div></div>
-            <div class="dept-badges">
-              <span class="mini-stat ms-prog">В работе: ${prog}</span>
-              <span class="mini-stat ms-done">Выполнено: ${done} из ${total}</span>
-              ${u.stage === "Вся школа" ? `<span class="mini-stat ms-scope">Общая</span>` : ""}
-            </div>
-          </div>
-        `;
-      }).join("");
-
-      main.innerHTML = `
-        <div class="section-bar">
-          <button class="btn-back" onclick="goHome()">← Главное меню</button>
-          <div class="section-heading">
-            <h2>${title}</h2>
-            <p>Выберите ступень обучения и нужное подразделение</p>
-          </div>
-        </div>
-
-        <div class="stage-tabs">
-          <button class="stage-tab ${state.activeStage === "Младшая школа" ? "active" : ""}" onclick="setStage('Младшая школа')">
-            <div class="stage-tab-left">
-              <span class="stage-tab-icon">🎒</span>
-              <div>
-                <div class="stage-tab-title">Младшая школа</div>
-                <div class="stage-tab-sub">1–4 классы</div>
-              </div>
-            </div>
-            <span class="stage-tab-count">${countForStage("Младшая школа")}</span>
-          </button>
-
-          <button class="stage-tab ${state.activeStage === "Старшая школа" ? "active" : ""}" onclick="setStage('Старшая школа')">
-            <div class="stage-tab-left">
-              <span class="stage-tab-icon">🎓</span>
-              <div>
-                <div class="stage-tab-title">Старшая школа</div>
-                <div class="stage-tab-sub">5–11 классы</div>
-              </div>
-            </div>
-            <span class="stage-tab-count">${countForStage("Старшая школа")}</span>
-          </button>
-        </div>
-
-        <div class="dept-grid">${cardsHtml}</div>
-      `;
-      return;
-    }
-
-    // 4. DEPARTMENT VIEW -> DIRECT WEEKLY EMAKTAB CALENDAR
-    if (state.view === "dept") {
-      const isProj = state.section === "projects";
-      const unitObj = UNITS.find(u => u.dept === state.dept && u.stage === state.deptStage) ||
-                      UNITS.find(u => u.dept === state.dept) ||
-                      { dept: state.dept, stage: state.deptStage || state.activeStage, head: "" };
-
-      const rawItems = getRowsForUnit(isProj, unitObj.dept, unitObj.stage, state.activeStage);
-      const actualHead = rawItems.length && (rawItems[0]["Руководитель"] || rawItems[0]["Руководитель кафедры"])
-        ? (rawItems[0]["Руководитель"] || rawItems[0]["Руководитель кафедры"])
-        : unitObj.head;
-
-      const stageDisplay = unitObj.stage === "Вся школа" ? "Вся школа" : unitObj.stage;
-
-      const unifiedEvents = rawItems.map(r => ({
-        id: r["ID"] || "",
-        dept: unitObj.dept,
-        stage: r["Ступень"] || stageDisplay,
-        dates: formatDisplayDate(r["Сроки"] || r["Месяц"] || "Без даты"),
-        shortTitle: makeShortTitle(r, isProj),
-        fullTitle: isProj ? (r["Название / Тема проекта"] || "") : (r["Мероприятие"] || ""),
-        resp: (isProj ? r["Ответственный педагог"] : r["Ответственный"]) || actualHead,
-        classes: isProj ? (r["Классы"] || "") : "",
-        result: isProj ? "Защита проекта, фото/видео отчёт" : (r["Ожидаемый результат"] || ""),
-        status: r["Статус"] || "В плане",
-        report: r["Отчёт"] || ""
-      }));
-
-      const bodyHtml = unifiedEvents.length
-        ? renderDepartmentSchedule(unifiedEvents)
-        : `<div class="empty-state">Планы по этому подразделению скоро будут добавлены.</div>`;
-
-      main.innerHTML = `
-        <div class="section-bar">
-          <button class="btn-back" onclick="goBackFromDept()">← Назад</button>
-          <div class="section-heading">
-            <h2>${escapeHtml(unitObj.dept)} (${escapeHtml(stageDisplay)})</h2>
-            <p>${escapeHtml(actualHead)} ${isProj ? "• Проектные работы" : ""}</p>
-          </div>
-        </div>
-
-        ${bodyHtml}
-      `;
-      setTimeout(() => {
-        const todayEl = document.querySelector(".day-col.today-col");
-        if (todayEl && window.innerWidth < 1100) {
-          todayEl.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
-        }
-      }, 60);
-    }
-  }
-
-  // ===== NAVIGATION ACTIONS =====
-  function goHome() {
-    state.view = "home";
-    render();
-    window.scrollTo(0, 0);
-  }
-  function openSection(sec) {
-    state.section = sec;
-    state.view = "section";
-    render();
-    window.scrollTo(0, 0);
-  }
-  function setStage(stageName) {
-    state.activeStage = stageName;
-    render();
-  }
-  function openRating() {
-    state.view = "rating";
-    render();
-    window.scrollTo(0, 0);
-  }
-  function openDept(dept, unitStage) {
-    state.dept = dept;
-    state.deptStage = unitStage;
-    state.prevView = "section";
-    state.showRegularDrawer = false;
-    state.weekStart = getMonday(new Date());
-    state.view = "dept";
-    render();
-    window.scrollTo(0, 0);
-  }
-  function openDeptFromRating(dept, unitStage, sec) {
-    state.dept = dept;
-    state.deptStage = unitStage;
-    state.section = sec;
-    if (unitStage === "Младшая школа" || unitStage === "Старшая школа") {
-      state.activeStage = unitStage;
-    }
-    state.prevView = "rating";
-    state.showRegularDrawer = false;
-    state.weekStart = getMonday(new Date());
-    state.view = "dept";
-    render();
-    window.scrollTo(0, 0);
-  }
-  function toggleRegularDrawer() {
-    state.showRegularDrawer = !state.showRegularDrawer;
-    render();
-  }
-  function shiftWeek(days) {
-    const d = new Date(state.weekStart);
-    d.setDate(d.getDate() + days);
-    state.weekStart = d;
-    render();
-  }
-  function goCurrentWeek() {
-    state.weekStart = getMonday(new Date());
-    render();
-  }
-  function setWeekSubMode(sub) {
-    state.weekSubMode = sub;
-    render();
-  }
-  function goBackFromDept() {
-    state.view = state.prevView || "section";
-    render();
-    window.scrollTo(0, 0);
-  }
-</script>
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>

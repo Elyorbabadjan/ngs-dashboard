@@ -1,0 +1,19 @@
+{
+  "name": "NEW GENERATION SCHOOL — Мониторинг",
+  "short_name": "NGS Portal",
+  "description": "Платформа управления планами мероприятий, фотоотчётами и мониторингом школы NGS (г. Фергана).",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#0F2544",
+  "background_color": "#F8FAFC",
+  "icons": [
+    {
+      "src": "assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

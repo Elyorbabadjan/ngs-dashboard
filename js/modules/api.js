@@ -1,0 +1,99 @@
+/**
+ * Единый шлюз сетевых запросов к серверному API Google Apps Script.
+ * Все запросы идут методом POST с Content-Type: text/plain;charset=utf-8
+ * для обхода лишних CORS preflight-запросов.
+ */
+
+export const API_URL = 'https://script.google.com/macros/s/AKfycbw24tLDdOxd_r5PCx50bq4PwhyWLzIgN-2NBF7r70c_geJVP1_WZ6SiLZexXpSV_mB5/exec';
+
+const STORAGE_TOKEN_KEY = 'ngs_session_token';
+
+let activeRequestsCount = 0;
+let unauthorizedHandler = null;
+
+/**
+ * Регистрирует обработчик принудительного выхода при 401/403.
+ * @param {Function} handler
+ */
+export function setUnauthorizedHandler(handler) {
+  unauthorizedHandler = handler;
+}
+
+/**
+ * Управляет отображением верхнего индикатора загрузки.
+ * @param {boolean} isLoading
+ */
+function toggleGlobalLoader(isLoading) {
+  if (isLoading) {
+    activeRequestsCount += 1;
+  } else {
+    activeRequestsCount = Math.max(0, activeRequestsCount - 1);
+  }
+  const loaderEl = document.getElementById('globalLoader');
+  if (loaderEl) {
+    loaderEl.classList.toggle('hidden', activeRequestsCount === 0);
+  }
+}
+
+/**
+ * Выполняет POST-запрос к Google Apps Script API.
+ * Автоматически прикрепляет session_token из sessionStorage.
+ *
+ * @param {string} action Имя действия на сервере
+ * @param {Object} [payload={}] Данные запроса
+ * @param {{skipAuthRedirect?: boolean, silentLoader?: boolean}} [options={}]
+ * @returns {Promise<Object>}
+ */
+export async function apiRequest(action, payload = {}, options = {}) {
+  const { skipAuthRedirect = false, silentLoader = false } = options;
+
+  const bodyObj = Object.assign({}, payload, { action });
+  const token = sessionStorage.getItem(STORAGE_TOKEN_KEY);
+  if (token && !bodyObj.session_token) {
+    bodyObj.session_token = token;
+  }
+
+  if (!silentLoader) {
+    toggleGlobalLoader(true);
+  }
+
+  try {
+    const response = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'text/plain;charset=utf-8'
+      },
+      body: JSON.stringify(bodyObj)
+    });
+
+    if (!response.ok) {
+      throw new Error(`Ошибка сети (HTTP ${response.status}).`);
+    }
+
+    const result = await response.json();
+
+    // Принудительный разлогин при невалидной сессии или отказе в доступе (401/403)
+    if (!result.ok && (result.code === 401 || result.code === 403) && !skipAuthRedirect) {
+      if (typeof unauthorizedHandler === 'function') {
+        unauthorizedHandler(result.error || 'Сессия завершена. Войдите снова.');
+      }
+    }
+
+    if (!result.ok) {
+      const err = new Error(result.error || 'Ошибка выполнения запроса.');
+      err.code = result.code || 500;
+      throw err;
+    }
+
+    return result;
+  } catch (err) {
+    if (err.name === 'SyntaxError') {
+      throw new Error('Сервер вернул некорректный ответ.');
+    }
+    throw err;
+  } finally {
+    if (!silentLoader) {
+      toggleGlobalLoader(false);
+    }
+  }
+}
