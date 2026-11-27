@@ -14,7 +14,11 @@ const CONFIG = {
   LOCK_WAIT_MS: 15000,
   LOGIN_FAIL_DELAY_MS: 1000,
   TIMEZONE: 'Asia/Tashkent',
-  MIN_ADMIN_PIN_LENGTH: 6
+  MIN_ADMIN_PIN_LENGTH: 6,
+  MIN_TEACHER_PIN_LENGTH: 4,
+  ALLOWED_ROLES: ['teacher', 'monitor', 'monitoring', 'admin', 'director', 'zavuch', 'accountant'],
+  PRIVILEGED_ROLES: ['admin', 'director', 'monitor', 'monitoring', 'zavuch', 'accountant'],
+  ALLOWED_USER_STATUSES: ['Active', 'Blocked', 'Archived']
 };
 
 const PROP_KEYS = {
@@ -116,6 +120,24 @@ function doPost(e) {
         return jsonResponse(handleVerifySession(payload));
       case 'logout':
         return jsonResponse(handleLogout(payload));
+      case 'getUsers':
+        return jsonResponse(handleGetUsers(payload));
+      case 'addUser':
+        return jsonResponse(handleAddUser(payload));
+      case 'updateUser':
+        return jsonResponse(handleUpdateUser(payload));
+      case 'resetUserPin':
+        return jsonResponse(handleResetUserPin(payload));
+      case 'getEvents':
+        return jsonResponse(handleGetEvents(payload));
+      case 'addEvent':
+        return jsonResponse(handleAddEvent(payload));
+      case 'bulkAddEvents':
+        return jsonResponse(handleBulkAddEvents(payload));
+      case 'updateEvent':
+        return jsonResponse(handleUpdateEvent(payload));
+      case 'deleteEvent':
+        return jsonResponse(handleDeleteEvent(payload));
       default:
         return jsonResponse({ ok: false, code: 400, error: 'Неизвестное действие.' });
     }
@@ -340,6 +362,632 @@ function authenticateSession(token) {
     user: userRecord.data,
     session: session
   };
+}
+
+// === Контроль прав доступа (RBAC) ===
+
+/**
+ * Проверяет session_token и наличие хотя бы одной разрешённой роли у активного пользователя.
+ * При отказе в доступе (403) фиксирует инцидент в Audit_Log.
+ * @param {Object} payload
+ * @param {Array<string>} allowedRoles
+ * @param {string} actionName
+ * @returns {{ok: boolean, code?: number, error?: string, user?: Object, roles?: Array<string>}}
+ */
+function requireAuthorizedUser(payload, allowedRoles, actionName) {
+  const token = extractToken(payload);
+  if (!token) {
+    return { ok: false, code: 401, error: 'Токен сессии отсутствует.' };
+  }
+
+  const authResult = authenticateSession(token);
+  if (!authResult.ok) {
+    return authResult;
+  }
+
+  const user = authResult.user;
+  const userRoles = parseRoles(user.Roles);
+  const hasAccess = userRoles.some(function (role) {
+    return allowedRoles.indexOf(role) !== -1;
+  });
+
+  if (!hasAccess) {
+    const lock = LockService.getScriptLock();
+    lock.waitLock(CONFIG.LOCK_WAIT_MS);
+    try {
+      const ss = getCoreSpreadsheet();
+      writeAuditLog(
+        ss,
+        String(user.User_ID),
+        String(user.Roles || 'NONE'),
+        'ACCESS_DENIED',
+        'Попытка вызова "' + actionName + '" без необходимых прав'
+      );
+    } finally {
+      lock.releaseLock();
+    }
+    return { ok: false, code: 403, error: 'Доступ запрещён: недостаточно прав.' };
+  }
+
+  return {
+    ok: true,
+    user: user,
+    roles: userRoles
+  };
+}
+
+// === Административное управление сотрудниками (Users) ===
+
+/**
+ * Возвращает список всех сотрудников без конфиденциальных полей
+ * (PIN_Hash, Failed_Attempts, Locked_Until исключены).
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleGetUsers(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'getUsers');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const ss = getCoreSpreadsheet();
+  const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+  const records = getAllRecords(usersSheet);
+
+  const users = records.map(function (u) {
+    return {
+      user_id: String(u.User_ID || ''),
+      full_name: String(u.Full_Name || ''),
+      department: String(u.Department || ''),
+      stage: String(u.Stage || ''),
+      login: String(u.Login || ''),
+      roles: parseRoles(u.Roles),
+      status: String(u.Status || '')
+    };
+  });
+
+  return { ok: true, code: 200, data: { users: users } };
+}
+
+/**
+ * Создаёт нового сотрудника в листе Users с хешированием PIN-кода.
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleAddUser(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'addUser');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const login = String(payload.login || '').trim();
+  const fullName = String(payload.fullName || payload.full_name || '').trim();
+  const department = String(payload.department || '').trim();
+  const stage = String(payload.stage || 'Общая').trim();
+  const roleInput = payload.role !== undefined ? payload.role : payload.roles;
+  const pin = String(payload.pin || '').trim();
+
+  if (!login || !fullName || !roleInput || !pin) {
+    return { ok: false, code: 400, error: 'Заполните обязательные поля: login, fullName, role, pin.' };
+  }
+
+  const normalizedRoles = normalizeAndValidateRoles(roleInput);
+  if (!normalizedRoles.ok) {
+    return { ok: false, code: 400, error: normalizedRoles.error };
+  }
+
+  const pinCheck = validatePinForRoles(pin, normalizedRoles.roles);
+  if (!pinCheck.ok) {
+    return { ok: false, code: 400, error: pinCheck.error };
+  }
+
+  const salt = getRequiredProperty(PROP_KEYS.SALT);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+
+  try {
+    const ss = getCoreSpreadsheet();
+    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+
+    const existing = findRecordByField(usersSheet, 'Login', login, true);
+    if (existing) {
+      return { ok: false, code: 409, error: 'Пользователь с таким логином уже существует.' };
+    }
+
+    const allUsers = getAllRecords(usersSheet);
+    const newUserId = generateNextPrefixedId(allUsers, 'User_ID', 'USR-', 3);
+    const pinHash = hashPin(pin, salt);
+    const rolesStr = normalizedRoles.roles.join(',');
+
+    appendRowSafe(usersSheet, [
+      newUserId,
+      fullName,
+      department,
+      stage,
+      login,
+      pinHash,
+      rolesStr,
+      'Active',
+      0,
+      ''
+    ]);
+
+    writeAuditLog(
+      ss,
+      String(auth.user.User_ID),
+      'admin',
+      'USER_CREATE',
+      'Создан сотрудник ' + newUserId + ' (' + login + ', роли: ' + rolesStr + ')'
+    );
+
+    return {
+      ok: true,
+      code: 201,
+      data: {
+        user: {
+          user_id: newUserId,
+          full_name: fullName,
+          department: department,
+          stage: stage,
+          login: login,
+          roles: normalizedRoles.roles,
+          status: 'Active'
+        }
+      }
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Обновляет ФИО, роль, кафедру и статус сотрудника.
+ * При переводе в Blocked/Archived немедленно удаляет все активные сессии пользователя.
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleUpdateUser(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'updateUser');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const identifier = String(payload.user_id || payload.userId || payload.login || '').trim();
+  if (!identifier) {
+    return { ok: false, code: 400, error: 'Укажите user_id или login сотрудника.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+
+  try {
+    const ss = getCoreSpreadsheet();
+    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+    const targetRecord = findUserByIdOrLogin(usersSheet, identifier);
+
+    if (!targetRecord) {
+      return { ok: false, code: 404, error: 'Сотрудник не найден.' };
+    }
+
+    const targetUserId = String(targetRecord.data.User_ID);
+    const updates = {};
+
+    const fullName = payload.fullName !== undefined ? payload.fullName : payload.full_name;
+    if (fullName !== undefined) {
+      const cleanName = String(fullName).trim();
+      if (!cleanName) {
+        return { ok: false, code: 400, error: 'ФИО не может быть пустым.' };
+      }
+      updates.Full_Name = cleanName;
+    }
+
+    if (payload.department !== undefined) {
+      updates.Department = String(payload.department).trim();
+    }
+
+    if (payload.stage !== undefined) {
+      updates.Stage = String(payload.stage).trim();
+    }
+
+    const roleInput = payload.role !== undefined ? payload.role : payload.roles;
+    if (roleInput !== undefined) {
+      const normalizedRoles = normalizeAndValidateRoles(roleInput);
+      if (!normalizedRoles.ok) {
+        return { ok: false, code: 400, error: normalizedRoles.error };
+      }
+      updates.Roles = normalizedRoles.roles.join(',');
+    }
+
+    let isBlocking = false;
+    if (payload.status !== undefined) {
+      const cleanStatus = String(payload.status).trim();
+      if (CONFIG.ALLOWED_USER_STATUSES.indexOf(cleanStatus) === -1) {
+        return { ok: false, code: 400, error: 'Недопустимый статус пользователя.' };
+      }
+      updates.Status = cleanStatus;
+      if (cleanStatus === 'Blocked' || cleanStatus === 'Archived') {
+        isBlocking = true;
+      } else if (cleanStatus === 'Active') {
+        updates.Failed_Attempts = 0;
+        updates.Locked_Until = '';
+      }
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return { ok: false, code: 400, error: 'Нет полей для обновления.' };
+    }
+
+    updateRecordById(usersSheet, 'User_ID', targetUserId, updates);
+
+    if (isBlocking) {
+      const sessionsSheet = getSheetOrThrow(ss, SHEETS.SESSIONS);
+      deleteUserSessions(sessionsSheet, targetUserId);
+    }
+
+    writeAuditLog(
+      ss,
+      String(auth.user.User_ID),
+      'admin',
+      'USER_UPDATE',
+      'Обновлён сотрудник ' + targetUserId + ': ' + Object.keys(updates).join(', ')
+    );
+
+    return { ok: true, code: 200, data: { user_id: targetUserId, updated: updates } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Сбрасывает PIN-код сотрудника, снимает блокировку и завершает его старые сессии.
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleResetUserPin(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'resetUserPin');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const identifier = String(payload.user_id || payload.userId || payload.login || '').trim();
+  const newPin = String(payload.newPin || payload.new_pin || payload.pin || '').trim();
+
+  if (!identifier || !newPin) {
+    return { ok: false, code: 400, error: 'Укажите сотрудника (user_id/login) и новый PIN-код.' };
+  }
+
+  const salt = getRequiredProperty(PROP_KEYS.SALT);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+
+  try {
+    const ss = getCoreSpreadsheet();
+    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+    const targetRecord = findUserByIdOrLogin(usersSheet, identifier);
+
+    if (!targetRecord) {
+      return { ok: false, code: 404, error: 'Сотрудник не найден.' };
+    }
+
+    const targetRoles = parseRoles(targetRecord.data.Roles);
+    const pinCheck = validatePinForRoles(newPin, targetRoles);
+    if (!pinCheck.ok) {
+      return { ok: false, code: 400, error: pinCheck.error };
+    }
+
+    const targetUserId = String(targetRecord.data.User_ID);
+    const newPinHash = hashPin(newPin, salt);
+
+    updateRecordById(usersSheet, 'User_ID', targetUserId, {
+      PIN_Hash: newPinHash,
+      Failed_Attempts: 0,
+      Locked_Until: ''
+    });
+
+    const sessionsSheet = getSheetOrThrow(ss, SHEETS.SESSIONS);
+    deleteUserSessions(sessionsSheet, targetUserId);
+
+    writeAuditLog(
+      ss,
+      String(auth.user.User_ID),
+      'admin',
+      'PIN_RESET',
+      'Сброшен PIN и завершены сессии сотрудника ' + targetUserId
+    );
+
+    return { ok: true, code: 200, data: { user_id: targetUserId, message: 'PIN-код успешно сброшен.' } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// === Управление планом мероприятий (Events_Plan) ===
+
+/**
+ * Возвращает список мероприятий с фильтрацией по роли.
+ * admin, monitor, monitoring и director видят всё; teacher — только свои записи.
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleGetEvents(payload) {
+  const allowedRoles = ['admin', 'monitor', 'monitoring', 'director', 'teacher'];
+  const auth = requireAuthorizedUser(payload, allowedRoles, 'getEvents');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const ss = getCoreSpreadsheet();
+  const eventsSheet = getSheetOrThrow(ss, SHEETS.EVENTS_PLAN);
+  const records = getAllRecords(eventsSheet);
+
+  const canViewAll = auth.roles.some(function (r) {
+    return ['admin', 'monitor', 'monitoring', 'director'].indexOf(r) !== -1;
+  });
+
+  const currentUserId = String(auth.user.User_ID).trim();
+  const filtered = canViewAll
+    ? records
+    : records.filter(function (ev) {
+        return String(ev.Responsible_ID || '').trim() === currentUserId;
+      });
+
+  const events = filtered.map(formatEventRecord);
+  return { ok: true, code: 200, data: { events: events } };
+}
+
+/**
+ * Создаёт одно мероприятие в листе Events_Plan с ID формата EVT-XXXX.
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleAddEvent(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'addEvent');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const input = extractEventInput(payload);
+  const validation = validateEventInput(input);
+  if (!validation.ok) {
+    return { ok: false, code: 400, error: validation.error };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+
+  try {
+    const ss = getCoreSpreadsheet();
+    const eventsSheet = getSheetOrThrow(ss, SHEETS.EVENTS_PLAN);
+    const allEvents = getAllRecords(eventsSheet);
+    const newEventId = generateNextPrefixedId(allEvents, 'Event_ID', 'EVT-', 4);
+    const nowTs = formatTimestamp(new Date());
+
+    const row = buildEventRow(input, newEventId, nowTs);
+    appendRowSafe(eventsSheet, row);
+
+    writeAuditLog(
+      ss,
+      String(auth.user.User_ID),
+      'admin',
+      'EVENT_CREATE',
+      'Создано мероприятие ' + newEventId + ': ' + row[6]
+    );
+
+    return {
+      ok: true,
+      code: 201,
+      data: { event_id: newEventId }
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Массовое добавление мероприятий одним пакетным вызовом setValues().
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleBulkAddEvents(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'bulkAddEvents');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const items = Array.isArray(payload.events)
+    ? payload.events
+    : (Array.isArray(payload.items) ? payload.items : null);
+
+  if (!items || items.length === 0) {
+    return { ok: false, code: 400, error: 'Передайте непустой массив events.' };
+  }
+
+  for (let i = 0; i < items.length; i++) {
+    if (!items[i] || typeof items[i] !== 'object') {
+      return { ok: false, code: 400, error: 'Элемент #' + (i + 1) + ' должен быть объектом.' };
+    }
+    const validation = validateEventInput(items[i]);
+    if (!validation.ok) {
+      return { ok: false, code: 400, error: 'Ошибка в элементе #' + (i + 1) + ': ' + validation.error };
+    }
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+
+  try {
+    const ss = getCoreSpreadsheet();
+    const eventsSheet = getSheetOrThrow(ss, SHEETS.EVENTS_PLAN);
+    const allEvents = getAllRecords(eventsSheet);
+    const nowTs = formatTimestamp(new Date());
+
+    let nextNumber = extractMaxIdNumber(allEvents, 'Event_ID', 'EVT-') + 1;
+    const createdIds = [];
+    const rowsToInsert = items.map(function (item) {
+      const eventId = 'EVT-' + padNumber(nextNumber, 4);
+      nextNumber += 1;
+      createdIds.push(eventId);
+      return buildEventRow(item, eventId, nowTs).map(sanitizeForSheet);
+    });
+
+    const startRow = Math.max(eventsSheet.getLastRow() + 1, 2);
+    const numCols = SHEET_HEADERS[SHEETS.EVENTS_PLAN].length;
+    eventsSheet.getRange(startRow, 1, rowsToInsert.length, numCols).setValues(rowsToInsert);
+
+    writeAuditLog(
+      ss,
+      String(auth.user.User_ID),
+      'admin',
+      'EVENT_BULK_CREATE',
+      'Пакетно добавлено мероприятий: ' + rowsToInsert.length + ' (' + createdIds[0] + ' .. ' + createdIds[createdIds.length - 1] + ')'
+    );
+
+    return {
+      ok: true,
+      code: 201,
+      data: { count: rowsToInsert.length, event_ids: createdIds }
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Обновляет поля существующего мероприятия строго по Event_ID.
+ * При изменении даты сохраняет прежнюю дату в Original_Date (если ещё не заполнена).
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleUpdateEvent(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'updateEvent');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const input = extractEventInput(payload);
+  const eventId = String(payload.event_id || payload.id || input.event_id || input.id || '').trim();
+  if (!eventId) {
+    return { ok: false, code: 400, error: 'Укажите event_id мероприятия.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+
+  try {
+    const ss = getCoreSpreadsheet();
+    const eventsSheet = getSheetOrThrow(ss, SHEETS.EVENTS_PLAN);
+    const existingRecord = findRecordByField(eventsSheet, 'Event_ID', eventId, false);
+
+    if (!existingRecord) {
+      return { ok: false, code: 404, error: 'Мероприятие с таким ID не найдено.' };
+    }
+
+    const existing = existingRecord.data;
+    const updates = {};
+
+    const newDate = input.date !== undefined ? input.date : input.due_date;
+    if (newDate !== undefined) {
+      const cleanDate = String(newDate).trim();
+      const oldDate = formatCellDate(existing.Date);
+      if (cleanDate !== oldDate && !existing.Original_Date && oldDate) {
+        updates.Original_Date = oldDate;
+      }
+      updates.Date = cleanDate;
+    }
+
+    if (input.stage !== undefined) {
+      updates.Stage = String(input.stage).trim();
+    }
+    if (input.department !== undefined) {
+      updates.Department = String(input.department).trim();
+    }
+    const responsible = input.responsible_id !== undefined ? input.responsible_id : input.responsible;
+    if (responsible !== undefined) {
+      updates.Responsible_ID = String(responsible).trim();
+    }
+    const shortTitle = input.short_title !== undefined ? input.short_title : (input.title !== undefined ? input.title : input.topic);
+    if (shortTitle !== undefined) {
+      const cleanTitle = String(shortTitle).trim();
+      if (!cleanTitle) {
+        return { ok: false, code: 400, error: 'Название мероприятия не может быть пустым.' };
+      }
+      updates.Short_Title = cleanTitle;
+    }
+    const fullDesc = input.full_description !== undefined ? input.full_description : input.description;
+    if (fullDesc !== undefined) {
+      updates.Full_Description = String(fullDesc).trim();
+    }
+    if (input.category !== undefined) {
+      updates.Category = String(input.category).trim();
+    }
+    if (input.status !== undefined) {
+      updates.Status = String(input.status).trim();
+    }
+    if (input.admin_comment !== undefined) {
+      updates.Admin_Comment = String(input.admin_comment).trim();
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return { ok: false, code: 400, error: 'Нет полей для обновления.' };
+    }
+
+    updates.Updated_At = formatTimestamp(new Date());
+    updateRecordById(eventsSheet, 'Event_ID', eventId, updates);
+
+    writeAuditLog(
+      ss,
+      String(auth.user.User_ID),
+      'admin',
+      'EVENT_UPDATE',
+      'Обновлено мероприятие ' + eventId + ': ' + Object.keys(updates).join(', ')
+    );
+
+    return { ok: true, code: 200, data: { event_id: eventId, updated: updates } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Удаляет мероприятие из Events_Plan строго по Event_ID с записью в Audit_Log.
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleDeleteEvent(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'deleteEvent');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const eventId = String(payload.event_id || payload.id || '').trim();
+  if (!eventId) {
+    return { ok: false, code: 400, error: 'Укажите event_id мероприятия.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+
+  try {
+    const ss = getCoreSpreadsheet();
+    const eventsSheet = getSheetOrThrow(ss, SHEETS.EVENTS_PLAN);
+    const deleted = deleteRecordById(eventsSheet, 'Event_ID', eventId);
+
+    if (!deleted) {
+      return { ok: false, code: 404, error: 'Мероприятие с таким ID не найдено.' };
+    }
+
+    writeAuditLog(
+      ss,
+      String(auth.user.User_ID),
+      'admin',
+      'EVENT_DELETE',
+      'Удалено мероприятие ' + eventId
+    );
+
+    return { ok: true, code: 200, data: { event_id: eventId, deleted: true } };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 // === Сервисные функции первичной настройки ===
@@ -822,4 +1470,265 @@ function parseTimeMs(value) {
   }
   const ms = new Date(String(value)).getTime();
   return isNaN(ms) ? 0 : ms;
+}
+
+// === Вспомогательные функции для CRUD пользователей и мероприятий ===
+
+/**
+ * Считывает все строки листа в виде массива объектов { header: value }.
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} sheet
+ * @returns {Array<Object>}
+ */
+function getAllRecords(sheet) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) {
+    return [];
+  }
+  const values = sheet.getDataRange().getValues();
+  const headers = values[0].map(String);
+  const result = [];
+
+  for (let i = 1; i < values.length; i++) {
+    const rowObj = {};
+    headers.forEach(function (header, idx) {
+      rowObj[header] = values[i][idx];
+    });
+    result.push(rowObj);
+  }
+  return result;
+}
+
+/**
+ * Ищет сотрудника сначала по User_ID, затем по Login (без учёта регистра).
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} usersSheet
+ * @param {string} identifier
+ * @returns {{data: Object, headers: Array<string>}|null}
+ */
+function findUserByIdOrLogin(usersSheet, identifier) {
+  const byId = findRecordByField(usersSheet, 'User_ID', identifier, false);
+  if (byId) {
+    return byId;
+  }
+  return findRecordByField(usersSheet, 'Login', identifier, true);
+}
+
+/**
+ * Удаляет все активные сессии указанного пользователя из листа Sessions.
+ * Должна вызываться внутри LockService.getScriptLock().
+ * @param {GoogleAppsScript.Spreadsheet.Sheet} sessionsSheet
+ * @param {string} userId
+ */
+function deleteUserSessions(sessionsSheet, userId) {
+  const lastRow = sessionsSheet.getLastRow();
+  if (lastRow < 2) {
+    return;
+  }
+  const values = sessionsSheet.getDataRange().getValues();
+  const headers = values[0].map(String);
+  const userIdCol = headers.indexOf('User_ID');
+  if (userIdCol === -1) {
+    return;
+  }
+
+  const targetId = String(userId).trim();
+  for (let i = values.length - 1; i >= 1; i--) {
+    if (String(values[i][userIdCol]).trim() === targetId) {
+      sessionsSheet.deleteRow(i + 1);
+    }
+  }
+}
+
+/**
+ * Нормализует и проверяет список ролей.
+ * @param {string|Array<string>} roleInput
+ * @returns {{ok: boolean, roles?: Array<string>, error?: string}}
+ */
+function normalizeAndValidateRoles(roleInput) {
+  const list = Array.isArray(roleInput)
+    ? roleInput.map(function (r) { return String(r).trim().toLowerCase(); }).filter(Boolean)
+    : parseRoles(String(roleInput));
+
+  if (list.length === 0) {
+    return { ok: false, error: 'Укажите хотя бы одну роль пользователя.' };
+  }
+
+  for (let i = 0; i < list.length; i++) {
+    if (CONFIG.ALLOWED_ROLES.indexOf(list[i]) === -1) {
+      return { ok: false, error: 'Недопустимая роль: ' + list[i] };
+    }
+  }
+
+  return { ok: true, roles: list };
+}
+
+/**
+ * Проверяет минимальную длину PIN-кода в зависимости от ролей.
+ * Для привилегированных ролей требуется минимум 6 символов.
+ * @param {string} pin
+ * @param {Array<string>} roles
+ * @returns {{ok: boolean, error?: string}}
+ */
+function validatePinForRoles(pin, roles) {
+  const hasPrivileged = roles.some(function (r) {
+    return CONFIG.PRIVILEGED_ROLES.indexOf(r) !== -1;
+  });
+  const minLen = hasPrivileged ? CONFIG.MIN_ADMIN_PIN_LENGTH : CONFIG.MIN_TEACHER_PIN_LENGTH;
+  if (String(pin).length < minLen) {
+    return {
+      ok: false,
+      error: 'Минимальная длина PIN для выбранной роли: ' + minLen + ' символов.'
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * Вычисляет максимальный числовой суффикс ID с указанным префиксом.
+ * @param {Array<Object>} records
+ * @param {string} idField
+ * @param {string} prefix
+ * @returns {number}
+ */
+function extractMaxIdNumber(records, idField, prefix) {
+  let maxNum = 0;
+  const escapedPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp('^' + escapedPrefix + '(\\d+)$');
+
+  records.forEach(function (rec) {
+    const val = String(rec[idField] || '').trim();
+    const match = val.match(regex);
+    if (match) {
+      const num = parseInt(match[1], 10);
+      if (!isNaN(num) && num > maxNum) {
+        maxNum = num;
+      }
+    }
+  });
+  return maxNum;
+}
+
+/**
+ * Генерирует следующий уникальный ID вида PREFIX-0001.
+ * @param {Array<Object>} records
+ * @param {string} idField
+ * @param {string} prefix
+ * @param {number} padLength
+ * @returns {string}
+ */
+function generateNextPrefixedId(records, idField, prefix, padLength) {
+  const nextNum = extractMaxIdNumber(records, idField, prefix) + 1;
+  return prefix + padNumber(nextNum, padLength);
+}
+
+/**
+ * Дополняет число ведущими нулями до нужной длины.
+ * @param {number} num
+ * @param {number} length
+ * @returns {string}
+ */
+function padNumber(num, length) {
+  let str = String(num);
+  while (str.length < length) {
+    str = '0' + str;
+  }
+  return str;
+}
+
+/**
+ * Извлекает данные мероприятия из payload (поддерживает event, event_data или корень payload).
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function extractEventInput(payload) {
+  if (payload.event && typeof payload.event === 'object') {
+    return payload.event;
+  }
+  if (payload.event_data && typeof payload.event_data === 'object') {
+    return payload.event_data;
+  }
+  return payload;
+}
+
+/**
+ * Проверяет обязательные поля мероприятия.
+ * @param {Object} input
+ * @returns {{ok: boolean, error?: string}}
+ */
+function validateEventInput(input) {
+  const title = String(input.short_title || input.title || input.topic || '').trim();
+  if (!title) {
+    return { ok: false, error: 'Не указана тема/название мероприятия.' };
+  }
+  return { ok: true };
+}
+
+/**
+ * Собирает массив значений строки для листа Events_Plan в порядке заголовков.
+ * @param {Object} input
+ * @param {string} eventId
+ * @param {string} nowTs
+ * @returns {Array<*>}
+ */
+function buildEventRow(input, eventId, nowTs) {
+  const dateVal = String(input.date || input.due_date || '').trim();
+  const stageVal = String(input.stage || 'Общешкольная').trim();
+  const deptVal = String(input.department || '').trim();
+  const respVal = String(input.responsible_id || input.responsible || '').trim();
+  const titleVal = String(input.short_title || input.title || input.topic || '').trim();
+  const descVal = String(input.full_description || input.description || '').trim();
+  const catVal = String(input.category || '').trim();
+  const statusVal = String(input.status || 'Pending').trim();
+  const commentVal = String(input.admin_comment || '').trim();
+
+  return [
+    eventId,
+    dateVal,
+    '',
+    stageVal,
+    deptVal,
+    respVal,
+    titleVal,
+    descVal,
+    catVal,
+    statusVal,
+    commentVal,
+    nowTs
+  ];
+}
+
+/**
+ * Форматирует запись из Events_Plan для ответа API.
+ * @param {Object} ev
+ * @returns {Object}
+ */
+function formatEventRecord(ev) {
+  return {
+    event_id: String(ev.Event_ID || ''),
+    date: formatCellDate(ev.Date),
+    original_date: formatCellDate(ev.Original_Date),
+    stage: String(ev.Stage || ''),
+    department: String(ev.Department || ''),
+    responsible_id: String(ev.Responsible_ID || ''),
+    short_title: String(ev.Short_Title || ''),
+    full_description: String(ev.Full_Description || ''),
+    category: String(ev.Category || ''),
+    status: String(ev.Status || ''),
+    admin_comment: String(ev.Admin_Comment || ''),
+    updated_at: String(ev.Updated_At || '')
+  };
+}
+
+/**
+ * Преобразует значение ячейки даты в строку YYYY-MM-DD.
+ * @param {*} value
+ * @returns {string}
+ */
+function formatCellDate(value) {
+  if (!value) {
+    return '';
+  }
+  if (value instanceof Date) {
+    return Utilities.formatDate(value, CONFIG.TIMEZONE, 'yyyy-MM-dd');
+  }
+  return String(value).trim();
 }
