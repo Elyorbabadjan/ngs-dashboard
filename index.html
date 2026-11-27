@@ -313,6 +313,35 @@
     </div>
   </div>
 
+  <!-- ===== МОДАЛЬНОЕ ОКНО: ДЕТАЛИ МЕРОПРИЯТИЯ (КАЛЕНДАРЬ) ===== -->
+  <div id="eventDetailsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h3 id="detailEventTitle" class="modal-title"></h3>
+          <p id="detailEventId" class="section-subtitle"></p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="eventDetailsModal">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+
+      <div id="detailEventBody"></div>
+
+      <div class="form-actions">
+        <button type="button" class="btn btn-secondary" data-close-modal="eventDetailsModal">Закрыть</button>
+        <button id="detailViewReportBtn" type="button" class="btn btn-secondary hidden">
+          <i data-lucide="images"></i>
+          <span>Просмотреть фотоотчёт</span>
+        </button>
+        <button id="detailUploadBtn" type="button" class="btn btn-primary hidden">
+          <i data-lucide="camera"></i>
+          <span>Загрузить фотоотчёт</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="js/app.js"></script>
 </body>
 </html>
