@@ -18,6 +18,37 @@ import {
 } from './utils.js';
 
 const DIVISIONS = ['Кафедры', 'Проектные работы', 'Администрация'];
+const EVENTS_CACHE_PREFIX = 'ngs_cache_events_';
+
+/**
+ * Возвращает кэшированный список мероприятий из sessionStorage для user_id.
+ * @param {string} userId
+ * @returns {Array<Object>|null}
+ */
+export function getCachedEvents(userId) {
+  if (!userId) return null;
+  try {
+    const raw = sessionStorage.getItem(EVENTS_CACHE_PREFIX + userId);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Сохраняет список мероприятий в sessionStorage с привязкой к user_id.
+ * @param {string} userId
+ * @param {Array<Object>} events
+ */
+export function saveCachedEvents(userId, events) {
+  if (!userId || !Array.isArray(events)) return;
+  try {
+    sessionStorage.setItem(EVENTS_CACHE_PREFIX + userId, JSON.stringify(events));
+  } catch {
+    // Игнорируем переполнение квоты sessionStorage
+  }
+}
 
 let state = {
   events: [],

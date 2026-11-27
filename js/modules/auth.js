@@ -50,6 +50,11 @@ export function saveSession(token, user) {
  * Полностью очищает данные сессии из sessionStorage и останавливает таймер.
  */
 export function clearSession() {
+  const storedUser = getStoredUser();
+  if (storedUser && storedUser.user_id) {
+    sessionStorage.removeItem(`ngs_cache_events_${storedUser.user_id}`);
+    sessionStorage.removeItem(`ngs_cache_users_${storedUser.user_id}`);
+  }
   sessionStorage.removeItem(TOKEN_KEY);
   sessionStorage.removeItem(USER_KEY);
   stopInactivityWatcher();

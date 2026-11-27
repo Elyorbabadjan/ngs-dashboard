@@ -122,6 +122,8 @@ function doPost(e) {
         return jsonResponse(handleLogin(payload));
       case 'verifySession':
         return jsonResponse(handleVerifySession(payload));
+      case 'getBootstrapData':
+        return jsonResponse(handleGetBootstrapData(payload));
       case 'logout':
         return jsonResponse(handleLogout(payload));
       case 'getUsers':
@@ -290,6 +292,75 @@ function handleVerifySession(payload) {
     data: {
       expires_at: authResult.session.Expires_At,
       user: formatPublicUser(authResult.user)
+    }
+  };
+}
+
+/**
+ * Единая стартовая загрузка (Bootstrap): проверяет session_token
+ * и за один запрос возвращает профиль, мероприятия по правам роли и сотрудников (для admin/monitor).
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleGetBootstrapData(payload) {
+  const token = extractToken(payload);
+  if (!token) {
+    return { ok: false, code: 401, error: 'Токен сессии отсутствует.' };
+  }
+
+  const authResult = authenticateSession(token);
+  if (!authResult.ok) {
+    return authResult;
+  }
+
+  const user = authResult.user;
+  const userRoles = parseRoles(user.Roles);
+  const ss = getCoreSpreadsheet();
+
+  // Мероприятия: admin / monitor / monitoring / director видят всё, teacher — только свои
+  const eventsSheet = getSheetOrThrow(ss, SHEETS.EVENTS_PLAN);
+  const allEventRecords = getAllRecords(eventsSheet);
+  const canViewAllEvents = userRoles.some(function (r) {
+    return ['admin', 'monitor', 'monitoring', 'director'].indexOf(r) !== -1;
+  });
+
+  const currentUserId = String(user.User_ID).trim();
+  const visibleEvents = (canViewAllEvents
+    ? allEventRecords
+    : allEventRecords.filter(function (ev) {
+        return String(ev.Responsible_ID || '').trim() === currentUserId;
+      })
+  ).map(formatEventRecord);
+
+  // Список сотрудников: только для admin / monitor / monitoring / director (без секретных полей)
+  let visibleUsers = [];
+  const canViewUsers = userRoles.some(function (r) {
+    return ['admin', 'monitor', 'monitoring', 'director'].indexOf(r) !== -1;
+  });
+
+  if (canViewUsers) {
+    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+    visibleUsers = getAllRecords(usersSheet).map(function (u) {
+      return {
+        user_id: String(u.User_ID || ''),
+        full_name: String(u.Full_Name || ''),
+        department: String(u.Department || ''),
+        stage: String(u.Stage || ''),
+        login: String(u.Login || ''),
+        roles: parseRoles(u.Roles),
+        status: String(u.Status || '')
+      };
+    });
+  }
+
+  return {
+    ok: true,
+    code: 200,
+    data: {
+      expires_at: authResult.session.Expires_At,
+      user: formatPublicUser(user),
+      events: visibleEvents,
+      users: visibleUsers
     }
   };
 }
@@ -1433,15 +1504,22 @@ function sanitizeForSheet(value) {
   return value;
 }
 
-// === Работа с Google Sheets (строго по ID, с экранированием) ===
+// === Работа с Google Sheets (строго по ID, с экранированием и кэшированием) ===
+
+// Кэш объекта таблицы на время выполнения одного HTTP-запроса
+let cachedCoreSpreadsheet = null;
 
 /**
- * Возвращает основную таблицу по ID из PropertiesService.
+ * Возвращает основную таблицу по ID из PropertiesService (с кэшированием на время запроса).
  * @returns {GoogleAppsScript.Spreadsheet.Spreadsheet}
  */
 function getCoreSpreadsheet() {
+  if (cachedCoreSpreadsheet) {
+    return cachedCoreSpreadsheet;
+  }
   const ssId = getRequiredProperty(PROP_KEYS.SPREADSHEET_ID);
-  return SpreadsheetApp.openById(ssId);
+  cachedCoreSpreadsheet = SpreadsheetApp.openById(ssId);
+  return cachedCoreSpreadsheet;
 }
 
 /**
@@ -1723,6 +1801,12 @@ function getAllRecords(sheet) {
   const result = [];
 
   for (let i = 1; i < values.length; i++) {
+    const isEmptyRow = values[i].every(function (cell) {
+      return cell === '' || cell === null || cell === undefined;
+    });
+    if (isEmptyRow) {
+      continue;
+    }
     const rowObj = {};
     headers.forEach(function (header, idx) {
       rowObj[header] = values[i][idx];

@@ -1,19 +1,31 @@
 /**
  * Главная точка входа клиентского приложения NGS Dashboard.
- * Управляет экраном входа, состоянием сессии, переключением вкладок,
- * подсказкой установки PWA и координацией модулей dashboard / admin.
+ * Использует единый запрос getBootstrapData и паттерн Stale-While-Revalidate (SWR):
+ * мгновенная отрисовка из sessionStorage (0 мс) + фоновое обновление только при изменениях.
  */
 
 import { apiRequest, setUnauthorizedHandler } from './modules/api.js';
 import {
   loginWithPin,
-  verifyCurrentSession,
+  getSessionToken,
+  getStoredUser,
+  saveSession,
   logout,
   startInactivityWatcher,
   clearSession
 } from './modules/auth.js';
-import { initDashboardModule, renderDashboard } from './modules/dashboard.js';
-import { initAdminModule, renderAdminPanels } from './modules/admin.js';
+import {
+  initDashboardModule,
+  renderDashboard,
+  getCachedEvents,
+  saveCachedEvents
+} from './modules/dashboard.js';
+import {
+  initAdminModule,
+  renderAdminPanels,
+  getCachedUsers,
+  saveCachedUsers
+} from './modules/admin.js';
 import { getRoleLabel, renderIcons, showToast } from './modules/utils.js';
 
 const PWA_DISMISS_KEY = 'ngs_pwa_banner_dismissed';
@@ -23,7 +35,8 @@ const appState = {
   activeRole: 'teacher',
   activeTab: 'overview',
   events: [],
-  users: []
+  users: [],
+  hasRenderedData: false
 };
 
 let deferredInstallPrompt = null;
@@ -31,8 +44,8 @@ let deferredInstallPrompt = null;
 document.addEventListener('DOMContentLoaded', () => {
   initPwaPrompt();
   bindGlobalEvents();
-  initDashboardModule(refreshWorkspaceData);
-  initAdminModule(refreshWorkspaceData);
+  initDashboardModule(() => refreshWorkspaceData(false));
+  initAdminModule(() => refreshWorkspaceData(false));
 
   setUnauthorizedHandler((msg) => {
     clearSession();
@@ -43,15 +56,22 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 /**
- * Проверяет текущую сессию при загрузке страницы.
+ * Стартовая загрузка (Stale-While-Revalidate):
+ * 1) Если есть токен и профиль в sessionStorage — мгновенно рисуем интерфейс из кэша.
+ * 2) В фоне проверяем токен и запрашиваем свежие данные через getBootstrapData.
  */
 async function bootstrapAuth() {
-  const user = await verifyCurrentSession();
-  if (user) {
-    await enterApplication(user);
-  } else {
+  const token = getSessionToken();
+  const storedUser = getStoredUser();
+
+  if (!token || !storedUser) {
     showLoginScreen();
+    renderIcons();
+    return;
   }
+
+  // Мгновенный рендер из кэша (0 мс)
+  await enterApplication(storedUser, true);
   renderIcons();
 }
 
@@ -82,7 +102,7 @@ function bindGlobalEvents() {
       appState.activeRole = e.target.value;
       appState.activeTab = 'overview';
       renderNavigationAndTabs();
-      refreshWorkspaceData();
+      renderWorkspaceViews();
     });
   }
 
@@ -120,7 +140,7 @@ async function handleLoginSubmit(e) {
   try {
     const user = await loginWithPin(login, pin);
     pinInput.value = '';
-    await enterApplication(user);
+    await enterApplication(user, false);
   } catch (err) {
     if (errorBox) {
       const msgEl = errorBox.querySelector('span');
@@ -137,10 +157,12 @@ async function handleLoginSubmit(e) {
 }
 
 /**
- * Переход в рабочее пространство после успешной проверки токена.
+ * Переход в рабочее пространство.
+ * При наличии кэша в sessionStorage мгновенно отрисовывает данные и обновляет их в фоне.
  * @param {Object} user
+ * @param {boolean} isBootstrap
  */
-async function enterApplication(user) {
+async function enterApplication(user, isBootstrap) {
   appState.user = user;
   const roles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : ['teacher'];
   appState.activeRole = roles[0];
@@ -155,7 +177,23 @@ async function enterApplication(user) {
 
   renderHeader();
   renderNavigationAndTabs();
-  await refreshWorkspaceData();
+
+  const cachedEvents = getCachedEvents(user.user_id);
+  const cachedUsers = getCachedUsers(user.user_id);
+  const hasCache = Array.isArray(cachedEvents);
+
+  if (hasCache) {
+    appState.events = cachedEvents;
+    appState.users = Array.isArray(cachedUsers) ? cachedUsers : [];
+    appState.hasRenderedData = true;
+    renderWorkspaceViews();
+  } else {
+    appState.events = [];
+    appState.users = [];
+    appState.hasRenderedData = false;
+  }
+
+  await refreshWorkspaceData(false, hasCache || isBootstrap);
 }
 
 /**
@@ -166,6 +204,7 @@ function showLoginScreen(message) {
   appState.user = null;
   appState.events = [];
   appState.users = [];
+  appState.hasRenderedData = false;
 
   document.getElementById('appShell').classList.add('hidden');
   document.getElementById('loginScreen').classList.remove('hidden');
@@ -248,38 +287,73 @@ function renderNavigationAndTabs() {
 }
 
 /**
- * Загружает актуальные данные с сервера (getEvents и при роли admin — getUsers).
- * @param {boolean} [notify=false]
+ * Отрисовывает активные модули из текущего appState.
  */
-async function refreshWorkspaceData(notify = false) {
+function renderWorkspaceViews() {
+  const usersMap = {};
+  appState.users.forEach((u) => {
+    usersMap[u.user_id] = u;
+  });
+
+  renderDashboard(appState.events, appState.activeRole, usersMap);
+  if (appState.activeRole === 'admin') {
+    renderAdminPanels(appState.events, appState.users);
+  }
+}
+
+/**
+ * Загружает данные одним запросом getBootstrapData, обновляет кэш sessionStorage
+ * и перерисовывает интерфейс только при наличии реальных изменений.
+ * @param {boolean} [notify=false]
+ * @param {boolean} [silent=false]
+ */
+async function refreshWorkspaceData(notify = false, silent = false) {
   if (!appState.user) return;
 
   try {
-    const isAdmin = appState.activeRole === 'admin';
-    const requests = [apiRequest('getEvents')];
-    if (isAdmin) {
-      requests.push(apiRequest('getUsers'));
+    const res = await apiRequest('getBootstrapData', {}, { silentLoader: silent && appState.hasRenderedData });
+    const data = res.data || {};
+    const freshUser = data.user || appState.user;
+    const freshEvents = Array.isArray(data.events) ? data.events : [];
+    const freshUsers = Array.isArray(data.users) ? data.users : [];
+
+    const token = getSessionToken();
+    if (token && freshUser) {
+      saveSession(token, freshUser);
     }
 
-    const [eventsRes, usersRes] = await Promise.all(requests);
-    appState.events = eventsRes.data.events || [];
-    appState.users = usersRes ? (usersRes.data.users || []) : [];
+    const userChanged = JSON.stringify(freshUser) !== JSON.stringify(appState.user);
+    const eventsChanged = JSON.stringify(freshEvents) !== JSON.stringify(appState.events);
+    const usersChanged = JSON.stringify(freshUsers) !== JSON.stringify(appState.users);
 
-    const usersMap = {};
-    appState.users.forEach((u) => {
-      usersMap[u.user_id] = u;
-    });
+    appState.user = freshUser;
+    appState.events = freshEvents;
+    appState.users = freshUsers;
 
-    renderDashboard(appState.events, appState.activeRole, usersMap);
-    if (isAdmin) {
-      renderAdminPanels(appState.events, appState.users);
+    saveCachedEvents(freshUser.user_id, freshEvents);
+    saveCachedUsers(freshUser.user_id, freshUsers);
+
+    if (userChanged) {
+      const roles = Array.isArray(freshUser.roles) && freshUser.roles.length > 0 ? freshUser.roles : ['teacher'];
+      if (!roles.includes(appState.activeRole)) {
+        appState.activeRole = roles[0];
+      }
+      renderHeader();
+      renderNavigationAndTabs();
+    }
+
+    if (!appState.hasRenderedData || eventsChanged || usersChanged || userChanged) {
+      appState.hasRenderedData = true;
+      renderWorkspaceViews();
     }
 
     if (notify) {
       showToast('Данные обновлены.', 'success');
     }
   } catch (err) {
-    showToast(err.message || 'Не удалось загрузить данные.', 'error');
+    if (!appState.hasRenderedData) {
+      showToast(err.message || 'Не удалось загрузить данные.', 'error');
+    }
   }
 }
 

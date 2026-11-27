@@ -16,6 +16,37 @@ import {
 } from './utils.js';
 
 const DIVISIONS = ['Кафедры', 'Проектные работы', 'Администрация'];
+const USERS_CACHE_PREFIX = 'ngs_cache_users_';
+
+/**
+ * Возвращает кэшированный список сотрудников из sessionStorage для user_id.
+ * @param {string} userId
+ * @returns {Array<Object>|null}
+ */
+export function getCachedUsers(userId) {
+  if (!userId) return null;
+  try {
+    const raw = sessionStorage.getItem(USERS_CACHE_PREFIX + userId);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Сохраняет список сотрудников в sessionStorage с привязкой к user_id.
+ * @param {string} userId
+ * @param {Array<Object>} users
+ */
+export function saveCachedUsers(userId, users) {
+  if (!userId || !Array.isArray(users)) return;
+  try {
+    sessionStorage.setItem(USERS_CACHE_PREFIX + userId, JSON.stringify(users));
+  } catch {
+    // Игнорируем переполнение квоты sessionStorage
+  }
+}
 
 let adminState = {
   users: [],
