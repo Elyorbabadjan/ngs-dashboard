@@ -224,9 +224,11 @@ function bindGlobalEvents() {
     }
 
     if (e.target.closest('[data-action="logout-user"]')) {
-      stopAutoSync();
-      clearSavedRoute();
-      await logout('Вы вышли из системы.');
+      const logoutModal = document.getElementById('logoutConfirmModal');
+      if (logoutModal) {
+        logoutModal.classList.remove('hidden');
+        renderIcons();
+      }
       return;
     }
 
@@ -252,6 +254,30 @@ function bindGlobalEvents() {
   const loginForm = document.getElementById('loginForm');
   if (loginForm) {
     loginForm.addEventListener('submit', handleLoginSubmit);
+  }
+
+  const logoutModal = document.getElementById('logoutConfirmModal');
+  if (logoutModal) {
+    logoutModal.addEventListener('click', (e) => {
+      if (e.target === logoutModal || e.target.closest('[data-close-modal="logoutConfirmModal"]')) {
+        logoutModal.classList.add('hidden');
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !logoutModal.classList.contains('hidden')) {
+        logoutModal.classList.add('hidden');
+      }
+    });
+  }
+
+  const confirmLogoutBtn = document.getElementById('confirmLogoutBtn');
+  if (confirmLogoutBtn) {
+    confirmLogoutBtn.addEventListener('click', async () => {
+      document.getElementById('logoutConfirmModal')?.classList.add('hidden');
+      stopAutoSync();
+      clearSavedRoute();
+      await logout('Вы вышли из системы.');
+    });
   }
 
   const sidebarSearch = document.getElementById('sidebarSearchInput');

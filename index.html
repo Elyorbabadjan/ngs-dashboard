@@ -25,11 +25,6 @@
   <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
 </head>
 <body>
-  <!-- Глобальный индикатор загрузки -->
-  <div id="globalLoader" class="global-loader hidden" aria-hidden="true">
-    <div class="global-loader-bar"></div>
-  </div>
-
   <!-- Индикатор фоновой отправки фотоотчёта (Optimistic UI) -->
   <div id="bgUploadIndicator" class="bg-upload-indicator hidden" aria-live="polite">
     <span class="spinner spinner-dark"></span>
@@ -39,15 +34,18 @@
   <!-- Контейнер всплывающих уведомлений -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <!-- ===== ЛОГО-ПРЕЛОАДЕР NGS (ПРИ ПЕРВИЧНОЙ ЗАГРУЗКЕ) ===== -->
+  <!-- ===== ЦЕНТРАЛЬНЫЙ ЛОГО-ПРЕЛОАДЕР NGS ===== -->
   <div id="ngsBootPreloader" class="ngs-preloader hidden" aria-hidden="true">
     <div class="ngs-preloader-inner">
-      <svg class="ngs-svg-book" viewBox="0 0 64 46" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-        <path class="ngs-book-stroke" d="M32 10C26 5.5 16 4.5 6 7V38C16 35.5 26 36.5 32 41C38 36.5 48 35.5 58 38V7C48 4.5 38 5.5 32 10Z" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
-        <path class="ngs-book-stroke ngs-book-spine" d="M32 10V41" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
-        <path class="ngs-book-stroke ngs-book-line" d="M12 15C17 13.8 23 14.2 27 16.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-        <path class="ngs-book-stroke ngs-book-line" d="M52 15C47 13.8 41 14.2 37 16.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-      </svg>
+      <div class="ngs-preloader-logo-row">
+        <svg class="ngs-svg-book" viewBox="0 0 64 46" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+          <path class="ngs-book-stroke" d="M32 10C26 5.5 16 4.5 6 7V38C16 35.5 26 36.5 32 41C38 36.5 48 35.5 58 38V7C48 4.5 38 5.5 32 10Z" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+          <path class="ngs-book-stroke ngs-book-spine" d="M32 10V41" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+          <path class="ngs-book-stroke ngs-book-line" d="M12 15C17 13.8 23 14.2 27 16.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+          <path class="ngs-book-stroke ngs-book-line" d="M52 15C47 13.8 41 14.2 37 16.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        </svg>
+        <span class="ngs-preloader-monogram">NGS</span>
+      </div>
       <div class="ngs-preloader-label">NEW GENERATION SCHOOL</div>
     </div>
   </div>
@@ -875,6 +873,26 @@
       </button>
     </div>
     <div id="pinPopoverBody" class="pin-popover-body"></div>
+  </div>
+
+  <!-- ===== МОДАЛЬНОЕ ОКНО: ПОДТВЕРЖДЕНИЕ ВЫХОДА ИЗ СИСТЕМЫ ===== -->
+  <div id="logoutConfirmModal" class="modal-backdrop logout-confirm-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="logoutConfirmTitle">
+    <div class="modal-dialog logout-confirm-dialog">
+      <div class="modal-header">
+        <h3 id="logoutConfirmTitle" class="modal-title">Выход из системы</h3>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="logoutConfirmModal" aria-label="Закрыть">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <p class="logout-confirm-text">Вы действительно хотите выйти из профиля?</p>
+      <div class="form-actions">
+        <button type="button" class="btn btn-secondary" data-close-modal="logoutConfirmModal">Остаться</button>
+        <button type="button" id="confirmLogoutBtn" class="btn btn-primary">
+          <i data-lucide="log-out"></i>
+          <span>Да, выйти</span>
+        </button>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="js/app.js"></script>

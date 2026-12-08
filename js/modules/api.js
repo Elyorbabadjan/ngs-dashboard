@@ -70,6 +70,7 @@ export function clearAllLocalCaches() {
 }
 
 let activeRequestsCount = 0;
+let loaderFadeTimer = null;
 let unauthorizedHandler = null;
 
 /**
@@ -81,7 +82,7 @@ export function setUnauthorizedHandler(handler) {
 }
 
 /**
- * Управляет отображением верхнего индикатора загрузки.
+ * Управляет отображением центрального лого-прелоадера NGS.
  * @param {boolean} isLoading
  */
 function toggleGlobalLoader(isLoading) {
@@ -90,9 +91,24 @@ function toggleGlobalLoader(isLoading) {
   } else {
     activeRequestsCount = Math.max(0, activeRequestsCount - 1);
   }
-  const loaderEl = document.getElementById('globalLoader');
-  if (loaderEl) {
-    loaderEl.classList.toggle('hidden', activeRequestsCount === 0);
+  const loaderEl = document.getElementById('ngsBootPreloader');
+  if (!loaderEl) return;
+
+  if (activeRequestsCount > 0) {
+    if (loaderFadeTimer) {
+      clearTimeout(loaderFadeTimer);
+      loaderFadeTimer = null;
+    }
+    loaderEl.classList.remove('is-fading-out', 'hidden');
+  } else if (!loaderEl.classList.contains('hidden')) {
+    loaderEl.classList.add('is-fading-out');
+    loaderFadeTimer = setTimeout(() => {
+      if (activeRequestsCount === 0) {
+        loaderEl.classList.add('hidden');
+        loaderEl.classList.remove('is-fading-out');
+      }
+      loaderFadeTimer = null;
+    }, 400);
   }
 }
 

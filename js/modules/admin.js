@@ -2612,9 +2612,32 @@ async function handleHomeroomSelectChange(e) {
 }
 
 let pinPopoverBound = false;
+let pinPopoverFadeTimer = null;
 
-function closePinViewerPopover() {
-  document.getElementById('pinViewerPopover')?.classList.add('hidden');
+function closePinViewerPopover(animate = false) {
+  const popover = document.getElementById('pinViewerPopover');
+  const bodyEl = document.getElementById('pinPopoverBody');
+  if (!popover || popover.classList.contains('hidden')) return;
+
+  if (pinPopoverFadeTimer) {
+    clearTimeout(pinPopoverFadeTimer);
+    pinPopoverFadeTimer = null;
+  }
+
+  if (animate) {
+    if (popover.classList.contains('is-fading-out')) return;
+    popover.classList.add('is-fading-out');
+    pinPopoverFadeTimer = setTimeout(() => {
+      popover.classList.add('hidden');
+      popover.classList.remove('is-fading-out');
+      if (bodyEl) bodyEl.innerHTML = '';
+      pinPopoverFadeTimer = null;
+    }, 180);
+  } else {
+    popover.classList.add('hidden');
+    popover.classList.remove('is-fading-out');
+    if (bodyEl) bodyEl.innerHTML = '';
+  }
 }
 
 function openPinViewerPopover(userId, anchorBtn) {
@@ -2624,14 +2647,25 @@ function openPinViewerPopover(userId, anchorBtn) {
   const user = adminState.users.find((u) => u.user_id === userId);
   if (!popover || !nameEl || !bodyEl || !user) return;
 
+  if (pinPopoverFadeTimer) {
+    clearTimeout(pinPopoverFadeTimer);
+    pinPopoverFadeTimer = null;
+  }
+  popover.classList.remove('is-fading-out');
+
   if (!pinPopoverBound) {
     pinPopoverBound = true;
-    document.getElementById('pinPopoverCloseBtn')?.addEventListener('click', closePinViewerPopover);
+    document.getElementById('pinPopoverCloseBtn')?.addEventListener('click', () => closePinViewerPopover(false));
     document.addEventListener('click', (ev) => {
       if (popover.classList.contains('hidden')) return;
       if (popover.contains(ev.target) || ev.target.closest('[data-action="view-user-pin"]')) return;
-      closePinViewerPopover();
+      closePinViewerPopover(true);
     });
+    window.addEventListener('scroll', (ev) => {
+      if (popover.classList.contains('hidden')) return;
+      if (ev.target && (ev.target === popover || popover.contains(ev.target))) return;
+      closePinViewerPopover(true);
+    }, { passive: true, capture: true });
   }
 
   nameEl.textContent = user.full_name || user.login || 'Сотрудник';
@@ -2649,7 +2683,7 @@ function openPinViewerPopover(userId, anchorBtn) {
             <span>Копировать</span>
           </button>
         </div>
-        <button type="button" id="pinQuickResetBtn" class="btn btn-ghost btn-sm" style="align-self: flex-start;">
+        <button type="button" id="pinQuickResetBtn" class="btn btn-ghost btn-sm pin-reset-btn-full">
           <i data-lucide="refresh-cw"></i>
           <span>Сгенерировать новый PIN</span>
         </button>
@@ -2666,7 +2700,7 @@ function openPinViewerPopover(userId, anchorBtn) {
       bodyEl.innerHTML = `
         <div>Логин: <strong>${escapeHtml(user.login || '—')}</strong></div>
         <div>У этой записи ещё нет сохранённого 6-значного PIN. Сгенерируйте новый пароль:</div>
-        <button type="button" id="pinQuickResetBtn" class="btn btn-primary btn-sm">
+        <button type="button" id="pinQuickResetBtn" class="btn btn-primary btn-sm pin-reset-btn-full">
           <i data-lucide="wand-2"></i>
           <span>Сгенерировать новый 6-значный PIN</span>
         </button>
