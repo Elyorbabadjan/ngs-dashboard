@@ -58,7 +58,9 @@ const SHEET_HEADERS = {
   [SHEETS.EVENTS_PLAN]: [
     'Event_ID', 'Date', 'Original_Date', 'Stage', 'Department',
     'Responsible_ID', 'Short_Title', 'Full_Description', 'Category',
-    'Status', 'Admin_Comment', 'Updated_At'
+    'Status', 'Admin_Comment', 'Updated_At',
+    'Scope', 'Class_ID', 'Class_Name', 'Assistant_ID',
+    'Project_Type', 'Start_Date', 'End_Date', 'Prep_Dates_JSON', 'Progress'
   ],
   [SHEETS.PHOTO_REPORTS]: [
     'Report_ID', 'Event_ID', 'User_ID', 'Uploaded_At', 'Drive_Folder_ID',
@@ -155,6 +157,8 @@ function doPost(e) {
         return jsonResponse(handleDeleteEvent(payload));
       case 'uploadPhotoReport':
         return jsonResponse(handleUploadPhotoReport(payload));
+      case 'completePrepStep':
+        return jsonResponse(handleCompletePrepStep(payload));
       case 'getClasses':
         return jsonResponse(handleGetClasses(payload));
       case 'addClass':
@@ -332,43 +336,32 @@ function handleGetBootstrapData(payload) {
   const userRoles = parseRoles(user.Roles);
   const ss = getCoreSpreadsheet();
 
-  // Мероприятия: admin / director / org_admin / monitor / monitoring видят всё, teacher — только свои
-  const eventsSheet = getSheetOrThrow(ss, SHEETS.EVENTS_PLAN);
-  const allEventRecords = getAllRecords(eventsSheet);
-  const canViewAllEvents = userRoles.some(function (r) {
+  // Мероприятия: с учётом ролей, звена (Scope), напарника (Assistant_ID) и завершённых проектов
+  const eventsSheet = ensureSingleSheet(ss, SHEETS.EVENTS_PLAN);
+  const allEventRecords = getAllRecords(eventsSheet).map(formatEventRecord);
+  const filteredEvents = filterVisibleEventsForUser(allEventRecords, user, userRoles);
+  const visibleEvents = attachPhotoReportsToEvents(ss, filteredEvents);
+
+  // Список сотрудников: админам/руководителям с login, учителям — публичный справочник для выбора напарника
+  const canViewLogins = userRoles.some(function (r) {
     return ['admin', 'director', 'org_admin', 'monitor', 'monitoring'].indexOf(r) !== -1;
   });
 
-  const currentUserId = String(user.User_ID).trim();
-  const baseEvents = (canViewAllEvents
-    ? allEventRecords
-    : allEventRecords.filter(function (ev) {
-        return String(ev.Responsible_ID || '').trim() === currentUserId;
-      })
-  ).map(formatEventRecord);
-
-  const visibleEvents = attachPhotoReportsToEvents(ss, baseEvents);
-
-  // Список сотрудников: для admin / director / org_admin / monitor / monitoring (без секретных полей)
-  let visibleUsers = [];
-  const canViewUsers = userRoles.some(function (r) {
-    return ['admin', 'director', 'org_admin', 'monitor', 'monitoring'].indexOf(r) !== -1;
+  const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+  const visibleUsers = getAllRecords(usersSheet).map(function (u) {
+    const item = {
+      user_id: String(u.User_ID || ''),
+      full_name: String(u.Full_Name || ''),
+      department: String(u.Department || ''),
+      stage: String(u.Stage || ''),
+      roles: parseRoles(u.Roles),
+      status: String(u.Status || '')
+    };
+    if (canViewLogins) {
+      item.login = String(u.Login || '');
+    }
+    return item;
   });
-
-  if (canViewUsers) {
-    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
-    visibleUsers = getAllRecords(usersSheet).map(function (u) {
-      return {
-        user_id: String(u.User_ID || ''),
-        full_name: String(u.Full_Name || ''),
-        department: String(u.Department || ''),
-        stage: String(u.Stage || ''),
-        login: String(u.Login || ''),
-        roles: parseRoles(u.Roles),
-        status: String(u.Status || '')
-      };
-    });
-  }
 
   // Справочник классов (без списка учеников)
   const classesSheet = ensureSingleSheet(ss, SHEETS.CLASSES);
@@ -817,31 +810,23 @@ function handleGetEvents(payload) {
   }
 
   const ss = getCoreSpreadsheet();
-  const eventsSheet = getSheetOrThrow(ss, SHEETS.EVENTS_PLAN);
-  const records = getAllRecords(eventsSheet);
+  const eventsSheet = ensureSingleSheet(ss, SHEETS.EVENTS_PLAN);
+  const allEvents = getAllRecords(eventsSheet).map(formatEventRecord);
+  const visible = filterVisibleEventsForUser(allEvents, auth.user, auth.roles);
 
-  const canViewAll = auth.roles.some(function (r) {
-    return ['admin', 'director', 'org_admin', 'monitor', 'monitoring'].indexOf(r) !== -1;
-  });
-
-  const currentUserId = String(auth.user.User_ID).trim();
-  const filtered = canViewAll
-    ? records
-    : records.filter(function (ev) {
-        return String(ev.Responsible_ID || '').trim() === currentUserId;
-      });
-
-  const events = attachPhotoReportsToEvents(ss, filtered.map(formatEventRecord));
+  const events = attachPhotoReportsToEvents(ss, visible);
   return { ok: true, code: 200, data: { events: events } };
 }
 
 /**
  * Создаёт одно мероприятие в листе Events_Plan с ID формата EVT-XXXX.
+ * Учитывает права по категориям (school -> admin/org_admin, project -> admin, class -> teacher/admin/org_admin)
+ * и жёсткую блокировку дат общешкольными мероприятиями.
  * @param {Object} payload
  * @returns {Object}
  */
 function handleAddEvent(payload) {
-  const auth = requireAuthorizedUser(payload, ['admin', 'org_admin'], 'addEvent');
+  const auth = requireAuthorizedUser(payload, ['admin', 'org_admin', 'teacher'], 'addEvent');
   if (!auth.ok) {
     return auth;
   }
@@ -852,25 +837,58 @@ function handleAddEvent(payload) {
     return { ok: false, code: 400, error: validation.error };
   }
 
+  const cat = normalizeCategory(input.category);
+  const isAdmin = auth.roles.indexOf('admin') !== -1;
+  const isOrgAdmin = auth.roles.indexOf('org_admin') !== -1;
+
+  if (cat === 'school' && !isAdmin && !isOrgAdmin) {
+    return { ok: false, code: 403, error: 'Создавать школьные мероприятия могут только admin и org_admin.' };
+  }
+  if (cat === 'project' && !isAdmin) {
+    return { ok: false, code: 403, error: 'Создавать проектные работы может только администратор.' };
+  }
+
+  // Если создаёт обычный учитель (не admin/org_admin), принудительно ставим его ответственным
+  if (!isAdmin && !isOrgAdmin) {
+    input.responsible_id = String(auth.user.User_ID);
+  }
+  input.category = cat;
+
   const lock = LockService.getScriptLock();
   lock.waitLock(CONFIG.LOCK_WAIT_MS);
 
   try {
     const ss = getCoreSpreadsheet();
-    const eventsSheet = getSheetOrThrow(ss, SHEETS.EVENTS_PLAN);
-    const allEvents = getAllRecords(eventsSheet);
-    const newEventId = generateNextPrefixedId(allEvents, 'Event_ID', 'EVT-', 4);
-    const nowTs = formatTimestamp(new Date());
+    const eventsSheet = ensureSingleSheet(ss, SHEETS.EVENTS_PLAN);
+    const allEvents = getAllRecords(eventsSheet).map(formatEventRecord);
 
+    const projectType = cat === 'project' ? (String(input.project_type || 'short').trim() === 'long' ? 'long' : 'short') : '';
+    const shouldCheckDateLock = cat === 'class' || (cat === 'project' && projectType === 'short');
+
+    if (shouldCheckDateLock) {
+      const targetDate = String(input.date || input.start_date || input.due_date || '').trim();
+      const targetScope = resolveEventTargetScope(ss, input);
+      const conflict = findBlockingSchoolEvent(allEvents, targetDate, targetScope);
+      if (conflict) {
+        return {
+          ok: false,
+          code: 409,
+          error: 'Дата ' + targetDate + ' занята общешкольным мероприятием «' + conflict.short_title + '».'
+        };
+      }
+    }
+
+    const newEventId = generateNextPrefixedId(allEvents, 'event_id', 'EVT-', 4);
+    const nowTs = formatTimestamp(new Date());
     const row = buildEventRow(input, newEventId, nowTs);
     appendRowSafe(eventsSheet, row);
 
     writeAuditLog(
       ss,
       String(auth.user.User_ID),
-      'admin',
+      auth.roles.join(','),
       'EVENT_CREATE',
-      'Создано мероприятие ' + newEventId + ': ' + row[6]
+      'Создано мероприятие ' + newEventId + ' (' + cat + '): ' + row[6]
     );
 
     return {
@@ -1018,7 +1036,34 @@ function handleUpdateEvent(payload) {
       updates.Full_Description = String(fullDesc).trim();
     }
     if (input.category !== undefined) {
-      updates.Category = String(input.category).trim();
+      updates.Category = normalizeCategory(input.category);
+    }
+    if (input.scope !== undefined) {
+      updates.Scope = normalizeScope(input.scope);
+    }
+    if (input.class_id !== undefined) {
+      updates.Class_ID = String(input.class_id).trim();
+    }
+    if (input.class_name !== undefined) {
+      updates.Class_Name = String(input.class_name).trim();
+    }
+    if (input.assistant_id !== undefined) {
+      updates.Assistant_ID = String(input.assistant_id).trim();
+    }
+    if (input.project_type !== undefined) {
+      updates.Project_Type = String(input.project_type).trim();
+    }
+    if (input.start_date !== undefined) {
+      updates.Start_Date = String(input.start_date).trim();
+    }
+    if (input.end_date !== undefined) {
+      updates.End_Date = String(input.end_date).trim();
+    }
+    if (input.prep_dates !== undefined) {
+      updates.Prep_Dates_JSON = JSON.stringify(Array.isArray(input.prep_dates) ? input.prep_dates : []);
+    }
+    if (input.progress !== undefined) {
+      updates.Progress = Number(input.progress) || 0;
     }
     if (input.status !== undefined) {
       updates.Status = String(input.status).trim();
@@ -1180,8 +1225,13 @@ function handleUploadPhotoReport(payload) {
     const currentUserId = String(auth.user.User_ID).trim();
     const isAdmin = auth.roles.indexOf('admin') !== -1;
     const isOwner = String(ev.Responsible_ID || '').trim() === currentUserId;
+    const isAssistant = String(ev.Assistant_ID || '').trim() === currentUserId;
 
-    if (!isOwner && !isAdmin) {
+    if (isAssistant && !isOwner && !isAdmin) {
+      return { ok: false, code: 403, error: 'Учитель-помощник не может загружать фотоотчёт.' };
+    }
+
+    if (!isOwner && !isAdmin && auth.roles.indexOf('org_admin') === -1) {
       writeAuditLog(
         ss,
         currentUserId,
@@ -1192,7 +1242,7 @@ function handleUploadPhotoReport(payload) {
       return { ok: false, code: 403, error: 'Вы можете загружать фотоотчёт только по своим мероприятиям.' };
     }
 
-    const allowedStatuses = ['pending', 'в плане', 'в работе', 'отклонено', 'перенесено'];
+    const allowedStatuses = ['pending', 'в плане', 'в работе', 'отклонено', 'перенесено', 'на проверке'];
     const currentStatusLow = String(ev.Status || 'Pending').trim().toLowerCase();
     if (allowedStatuses.indexOf(currentStatusLow) === -1) {
       return {
@@ -1236,6 +1286,10 @@ function handleUploadPhotoReport(payload) {
     const allReports = getAllRecords(reportsSheet);
     const reportId = generateNextPrefixedId(allReports, 'Report_ID', 'REP-', 4);
     const nowTs = formatTimestamp(new Date());
+    const prepDate = String(payload.prep_date || '').trim();
+    const isLongPrepStep = normalizeCategory(ev.Category) === 'project' &&
+      String(ev.Project_Type || '').trim() === 'long' &&
+      Boolean(prepDate);
 
     appendRowSafe(reportsSheet, [
       reportId,
@@ -1245,14 +1299,30 @@ function handleUploadPhotoReport(payload) {
       targetFolder.getId(),
       JSON.stringify(savedFileIds),
       note,
-      'На проверке',
+      'Подтверждено',
       ''
     ]);
 
-    updateRecordById(eventsSheet, 'Event_ID', eventId, {
-      Status: 'На проверке',
-      Updated_At: nowTs
-    });
+    let finalStatus = 'completed';
+    let finalProgress = 100;
+
+    if (isLongPrepStep) {
+      const prepResult = markPrepStepInJson(ev.Prep_Dates_JSON, prepDate, true, savedFileIds);
+      finalStatus = String(ev.Status || 'В работе');
+      finalProgress = prepResult.progress;
+      updateRecordById(eventsSheet, 'Event_ID', eventId, {
+        Prep_Dates_JSON: prepResult.json,
+        Progress: finalProgress,
+        Status: finalStatus === 'Pending' ? 'В работе' : finalStatus,
+        Updated_At: nowTs
+      });
+    } else {
+      updateRecordById(eventsSheet, 'Event_ID', eventId, {
+        Status: 'completed',
+        Progress: 100,
+        Updated_At: nowTs
+      });
+    }
 
     writeAuditLog(
       ss,
@@ -1268,7 +1338,8 @@ function handleUploadPhotoReport(payload) {
       data: {
         report_id: reportId,
         event_id: eventId,
-        status: 'На проверке',
+        status: finalStatus,
+        progress: finalProgress,
         folder_id: targetFolder.getId(),
         file_ids: savedFileIds,
         file_urls: savedFileUrls,
@@ -2052,15 +2123,44 @@ function validateEventInput(input) {
  * @returns {Array<*>}
  */
 function buildEventRow(input, eventId, nowTs) {
-  const dateVal = String(input.date || input.due_date || '').trim();
-  const stageVal = String(input.stage || 'Общешкольная').trim();
+  const catVal = normalizeCategory(input.category);
+  const dateVal = String(input.date || input.start_date || input.due_date || '').trim();
+  const stageVal = String(input.stage || input.class_name || 'Общешкольная').trim();
   const deptVal = String(input.department || '').trim();
   const respVal = String(input.responsible_id || input.responsible || '').trim();
   const titleVal = String(input.short_title || input.title || input.topic || '').trim();
   const descVal = String(input.full_description || input.description || '').trim();
-  const catVal = String(input.category || '').trim();
   const statusVal = String(input.status || 'Pending').trim();
   const commentVal = String(input.admin_comment || '').trim();
+
+  const scopeVal = catVal === 'school' ? normalizeScope(input.scope || 'all') : String(input.scope || '').trim();
+  const classIdVal = String(input.class_id || '').trim();
+  const classNameVal = String(input.class_name || '').trim();
+  const assistantIdVal = String(input.assistant_id || '').trim();
+  const projectTypeVal = catVal === 'project'
+    ? (String(input.project_type || 'short').trim() === 'long' ? 'long' : 'short')
+    : '';
+  const startDateVal = String(input.start_date || dateVal).trim();
+  const endDateVal = String(input.end_date || dateVal).trim();
+
+  let prepDatesJson = '[]';
+  if (Array.isArray(input.prep_dates)) {
+    const normalizedSteps = input.prep_dates.map(function (step) {
+      if (typeof step === 'string') {
+        return { date: step.trim(), done: false, photos: [] };
+      }
+      return {
+        date: String((step && step.date) || '').trim(),
+        done: Boolean(step && step.done),
+        photos: Array.isArray(step && step.photos) ? step.photos : []
+      };
+    }).filter(function (s) { return Boolean(s.date); });
+    prepDatesJson = JSON.stringify(normalizedSteps);
+  } else if (typeof input.prep_dates_json === 'string' && input.prep_dates_json.trim()) {
+    prepDatesJson = input.prep_dates_json.trim();
+  }
+
+  const progressVal = Number(input.progress) || 0;
 
   return [
     eventId,
@@ -2074,29 +2174,68 @@ function buildEventRow(input, eventId, nowTs) {
     catVal,
     statusVal,
     commentVal,
-    nowTs
+    nowTs,
+    scopeVal,
+    classIdVal,
+    classNameVal,
+    assistantIdVal,
+    projectTypeVal,
+    startDateVal,
+    endDateVal,
+    prepDatesJson,
+    progressVal
   ];
 }
 
 /**
- * Форматирует запись из Events_Plan для ответа API.
+ * Форматирует запись из Events_Plan для ответа API (с обратной совместимостью).
  * @param {Object} ev
  * @returns {Object}
  */
 function formatEventRecord(ev) {
+  let prepDates = [];
+  try {
+    const parsed = JSON.parse(String(ev.Prep_Dates_JSON || '[]'));
+    if (Array.isArray(parsed)) {
+      prepDates = parsed;
+    }
+  } catch (e) {
+    prepDates = [];
+  }
+
+  const dateStr = formatCellDate(ev.Date);
+  const startDateStr = formatCellDate(ev.Start_Date) || dateStr;
+  const endDateStr = formatCellDate(ev.End_Date) || dateStr;
+  const catNorm = normalizeCategory(ev.Category);
+  const statusStr = String(ev.Status || 'Pending');
+  let progressVal = Number(ev.Progress);
+  if (isNaN(progressVal)) {
+    const lowStatus = statusStr.trim().toLowerCase();
+    progressVal = (lowStatus === 'completed' || lowStatus === 'выполнено' || lowStatus === 'done') ? 100 : 0;
+  }
+
   return {
     event_id: String(ev.Event_ID || ''),
-    date: formatCellDate(ev.Date),
+    date: dateStr,
     original_date: formatCellDate(ev.Original_Date),
     stage: String(ev.Stage || ''),
     department: String(ev.Department || ''),
     responsible_id: String(ev.Responsible_ID || ''),
     short_title: String(ev.Short_Title || ''),
     full_description: String(ev.Full_Description || ''),
-    category: String(ev.Category || ''),
-    status: String(ev.Status || ''),
+    category: catNorm,
+    status: statusStr,
     admin_comment: String(ev.Admin_Comment || ''),
-    updated_at: String(ev.Updated_At || '')
+    updated_at: String(ev.Updated_At || ''),
+    scope: String(ev.Scope || ''),
+    class_id: String(ev.Class_ID || ''),
+    class_name: String(ev.Class_Name || ''),
+    assistant_id: String(ev.Assistant_ID || ''),
+    project_type: String(ev.Project_Type || ''),
+    start_date: startDateStr,
+    end_date: endDateStr,
+    prep_dates: prepDates,
+    progress: progressVal
   };
 }
 
@@ -2230,9 +2369,24 @@ function ensureSingleSheet(ss, sheetName) {
     sheet = ss.insertSheet(sheetName);
   }
   const headers = SHEET_HEADERS[sheetName];
-  if (headers && sheet.getLastRow() === 0) {
+  if (!headers) {
+    return sheet;
+  }
+
+  if (sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
     sheet.setFrozenRows(1);
+    return sheet;
+  }
+
+  // Обратная совместимость: дописываем новые столбцы в конец заголовка, если их ещё нет
+  const lastCol = Math.max(sheet.getLastColumn(), 1);
+  const existingHeaders = sheet.getRange(1, 1, 1, lastCol).getValues()[0].map(String);
+  const missing = headers.filter(function (h) {
+    return existingHeaders.indexOf(h) === -1;
+  });
+  if (missing.length > 0) {
+    sheet.getRange(1, existingHeaders.length + 1, 1, missing.length).setValues([missing]);
   }
   return sheet;
 }
@@ -2306,14 +2460,14 @@ function attachPhotoReportsToEvents(ss, events) {
  * @returns {GoogleAppsScript.Drive.Folder}
  */
 function resolveDirectionFolder(reportsRoot, category) {
-  const catLow = String(category || '').trim().toLowerCase();
+  const cat = normalizeCategory(category);
   let folderName = '01_Школьные_мероприятия';
   let propKey = PROP_KEYS.DIR_FOLDER_SCHOOL;
 
-  if (catLow === 'мероприятия с классом' || catLow === 'кафедры') {
+  if (cat === 'class') {
     folderName = '02_Мероприятия_с_классом';
     propKey = PROP_KEYS.DIR_FOLDER_CLASS;
-  } else if (catLow === 'проектная работа' || catLow === 'проектные работы') {
+  } else if (cat === 'project') {
     folderName = '03_Проектная_работа';
     propKey = PROP_KEYS.DIR_FOLDER_PROJECT;
   }
@@ -2337,11 +2491,13 @@ function resolveDirectionFolder(reportsRoot, category) {
 }
 
 /**
- * Извлекает обозначение класса, если оно указано в Stage или Department.
+ * Извлекает обозначение класса, если оно указано в Class_Name, Stage или Department.
  * @param {Object} ev
  * @returns {string}
  */
 function extractClassLabelForFilename(ev) {
+  const className = String(ev.Class_Name || '').trim();
+  if (className) return className;
   const stage = String(ev.Stage || '').trim();
   const dept = String(ev.Department || '').trim();
   if (/\d/.test(stage)) return stage;
@@ -2376,4 +2532,201 @@ function buildPhotoFileName(datePrefix, classLabel, title, teacherLastName, inde
   parts.push(padNumber(index, 2));
 
   return parts.join('_') + '.jpg';
+}
+
+// === Бизнес-логика Этапа 2: категории, блокировка дат, этапы проектов ===
+
+/**
+ * Отметка выполнения промежуточного этапа подготовки долгосрочного проекта.
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleCompletePrepStep(payload) {
+  const auth = requireAuthorizedUser(payload, ['teacher', 'admin', 'org_admin'], 'completePrepStep');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const eventId = String(payload.event_id || '').trim();
+  const prepDate = String(payload.prep_date || '').trim();
+  const doneVal = payload.done !== undefined ? Boolean(payload.done) : true;
+
+  if (!eventId || !prepDate) {
+    return { ok: false, code: 400, error: 'Укажите event_id и prep_date.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+  try {
+    const ss = getCoreSpreadsheet();
+    const eventsSheet = ensureSingleSheet(ss, SHEETS.EVENTS_PLAN);
+    const record = findRecordByField(eventsSheet, 'Event_ID', eventId, false);
+    if (!record) {
+      return { ok: false, code: 404, error: 'Мероприятие не найдено.' };
+    }
+
+    const ev = record.data;
+    const currentUserId = String(auth.user.User_ID).trim();
+    const isAdmin = auth.roles.indexOf('admin') !== -1;
+    const isOwner = String(ev.Responsible_ID || '').trim() === currentUserId;
+
+    if (!isOwner && !isAdmin) {
+      return { ok: false, code: 403, error: 'Отмечать этапы подготовки может только ответственный учитель.' };
+    }
+
+    const prepResult = markPrepStepInJson(ev.Prep_Dates_JSON, prepDate, doneVal, null);
+    if (!prepResult.found) {
+      return { ok: false, code: 404, error: 'Этап подготовки на дату ' + prepDate + ' не найден.' };
+    }
+
+    const nowTs = formatTimestamp(new Date());
+    const nextStatus = String(ev.Status || 'Pending') === 'Pending' ? 'В работе' : String(ev.Status);
+    updateRecordById(eventsSheet, 'Event_ID', eventId, {
+      Prep_Dates_JSON: prepResult.json,
+      Progress: prepResult.progress,
+      Status: nextStatus,
+      Updated_At: nowTs
+    });
+
+    writeAuditLog(
+      ss,
+      currentUserId,
+      auth.roles.join(','),
+      'PREP_STEP_UPDATE',
+      'Этап ' + prepDate + ' проекта ' + eventId + ' -> ' + (doneVal ? 'выполнен' : 'снят') + ' (' + prepResult.progress + '%)'
+    );
+
+    return {
+      ok: true,
+      code: 200,
+      data: {
+        event_id: eventId,
+        prep_date: prepDate,
+        progress: prepResult.progress,
+        prep_dates: prepResult.steps
+      }
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function markPrepStepInJson(rawJson, prepDate, doneVal, newPhotos) {
+  let steps = [];
+  try {
+    const parsed = JSON.parse(String(rawJson || '[]'));
+    if (Array.isArray(parsed)) steps = parsed;
+  } catch (e) {
+    steps = [];
+  }
+
+  let found = false;
+  steps = steps.map(function (step) {
+    if (String(step.date || '').trim() === prepDate) {
+      found = true;
+      const existingPhotos = Array.isArray(step.photos) ? step.photos : [];
+      return {
+        date: prepDate,
+        done: doneVal,
+        photos: Array.isArray(newPhotos) ? existingPhotos.concat(newPhotos) : existingPhotos
+      };
+    }
+    return step;
+  });
+
+  const doneCount = steps.filter(function (s) { return Boolean(s.done); }).length;
+  const progress = steps.length > 0 ? Math.round((doneCount / steps.length) * 100) : 0;
+
+  return {
+    found: found,
+    steps: steps,
+    json: JSON.stringify(steps),
+    progress: progress
+  };
+}
+
+function normalizeCategory(category) {
+  const low = String(category || '').trim().toLowerCase();
+  if (low === 'school' || low === 'школьные мероприятия' || low === 'администрация') return 'school';
+  if (low === 'class' || low === 'мероприятия с классом' || low === 'кафедры') return 'class';
+  if (low === 'project' || low === 'проектная работа' || low === 'проектные работы') return 'project';
+  return low || 'class';
+}
+
+function normalizeScope(scopeOrStage) {
+  const low = String(scopeOrStage || '').trim().toLowerCase();
+  if (low === 'junior' || low === 'младшая школа' || low === 'начальная') return 'junior';
+  if (low === 'senior' || low === 'старшая школа' || low === 'средняя' || low === 'старшая') return 'senior';
+  if (low === 'all' || low === 'вся школа' || low === 'оба звена' || low === 'both' || low === 'общешкольная') return 'all';
+  return 'all';
+}
+
+function filterVisibleEventsForUser(events, user, userRoles) {
+  const canViewAll = userRoles.some(function (r) {
+    return ['admin', 'director', 'org_admin', 'monitor', 'monitoring'].indexOf(r) !== -1;
+  });
+  if (canViewAll) {
+    return events;
+  }
+
+  const userId = String(user.User_ID || '').trim();
+  const userScope = normalizeScope(user.Stage);
+
+  return events.filter(function (ev) {
+    if (String(ev.responsible_id || '').trim() === userId) return true;
+    if (String(ev.assistant_id || '').trim() === userId) return true;
+
+    if (ev.category === 'school') {
+      const evScope = normalizeScope(ev.scope || 'all');
+      if (userScope === 'all' || evScope === 'all' || evScope === userScope) {
+        return true;
+      }
+      return false;
+    }
+
+    // Завершённые проекты доступны для просмотра и скачивания фото всей школе
+    const statusLow = String(ev.status || '').trim().toLowerCase();
+    if (ev.category === 'project' && (statusLow === 'completed' || statusLow === 'выполнено')) {
+      return true;
+    }
+    return false;
+  });
+}
+
+function resolveEventTargetScope(ss, input) {
+  const className = String(input.class_name || '').trim();
+  const classId = String(input.class_id || '').trim();
+  if (className || classId) {
+    const classesSheet = ensureSingleSheet(ss, SHEETS.CLASSES);
+    const classes = getAllRecords(classesSheet);
+    for (let i = 0; i < classes.length; i++) {
+      if (
+        (classId && String(classes[i].Class_ID).trim() === classId) ||
+        (className && String(classes[i].Name).trim().toLowerCase() === className.toLowerCase())
+      ) {
+        return normalizeScope(classes[i].Stage);
+      }
+    }
+  }
+  return normalizeScope(input.scope || input.stage || 'all');
+}
+
+function findBlockingSchoolEvent(allEvents, targetDate, targetScope) {
+  if (!targetDate) return null;
+  for (let i = 0; i < allEvents.length; i++) {
+    const ev = allEvents[i];
+    if (ev.category !== 'school') continue;
+
+    const start = ev.start_date || ev.date;
+    const end = ev.end_date || ev.date;
+    if (!start) continue;
+    const inRange = targetDate >= start && targetDate <= (end || start);
+    if (!inRange) continue;
+
+    const evScope = normalizeScope(ev.scope || 'all');
+    if (evScope === 'all' || targetScope === 'all' || evScope === targetScope) {
+      return ev;
+    }
+  }
+  return null;
 }

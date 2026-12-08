@@ -80,7 +80,7 @@ export function formatDateRu(dateStr) {
  */
 export function isEventDone(status) {
   const s = String(status || '').trim().toLowerCase();
-  return s === 'выполнено' || s === 'done' || s === 'approved';
+  return s === 'completed' || s === 'выполнено' || s === 'done' || s === 'approved';
 }
 
 /**
@@ -121,7 +121,7 @@ export function getStatusBadgeInfo(status, overdue = false) {
   const raw = String(status || 'Pending').trim();
   const low = raw.toLowerCase();
 
-  if (low === 'выполнено' || low === 'done' || low === 'approved') {
+  if (low === 'completed' || low === 'выполнено' || low === 'done' || low === 'approved') {
     return { cls: 'badge-done', label: 'Выполнено' };
   }
   if (low === 'в работе') {
@@ -147,11 +147,96 @@ export function getStatusBadgeInfo(status, overdue = false) {
  * @param {string} role
  * @returns {string}
  */
-export const DIRECTIONS = [
-  'Школьные мероприятия',
-  'Мероприятия с классом',
-  'Проектная работа'
+export const CATEGORIES = [
+  { key: 'school', label: 'Школьные мероприятия' },
+  { key: 'class', label: 'Мероприятия с классом' },
+  { key: 'project', label: 'Проектная работа' }
 ];
+
+export const DIRECTIONS = CATEGORIES.map((c) => c.label);
+
+export function normalizeCategory(cat) {
+  const low = String(cat || '').trim().toLowerCase();
+  if (low === 'school' || low === 'школьные мероприятия' || low === 'администрация') return 'school';
+  if (low === 'class' || low === 'мероприятия с классом' || low === 'кафедры') return 'class';
+  if (low === 'project' || low === 'проектная работа' || low === 'проектные работы') return 'project';
+  return 'class';
+}
+
+export function getCategoryLabel(cat) {
+  const key = normalizeCategory(cat);
+  const found = CATEGORIES.find((c) => c.key === key);
+  return found ? found.label : String(cat || '');
+}
+
+export function normalizeScope(scopeOrStage) {
+  const low = String(scopeOrStage || '').trim().toLowerCase();
+  if (low === 'junior' || low === 'младшая школа' || low === 'начальная') return 'junior';
+  if (low === 'senior' || low === 'старшая школа' || low === 'средняя' || low === 'старшая') return 'senior';
+  return 'all';
+}
+
+export function getScopeLabel(scope) {
+  const key = normalizeScope(scope);
+  if (key === 'junior') return 'Младшая школа';
+  if (key === 'senior') return 'Старшая школа';
+  return 'Вся школа';
+}
+
+/**
+ * Проверяет, занята ли дата общешкольным мероприятием для указанного звена.
+ * @param {Array<Object>} events
+ * @param {string} targetDate YYYY-MM-DD
+ * @param {string} targetScope 'junior' | 'senior' | 'all'
+ * @returns {Object|null}
+ */
+export function findBlockingSchoolEvent(events, targetDate, targetScope) {
+  if (!targetDate || !Array.isArray(events)) return null;
+  for (const ev of events) {
+    if (normalizeCategory(ev.category) !== 'school') continue;
+    const start = ev.start_date || ev.date;
+    const end = ev.end_date || ev.date || start;
+    if (!start) continue;
+    if (targetDate >= start && targetDate <= end) {
+      const evScope = normalizeScope(ev.scope || 'all');
+      if (evScope === 'all' || targetScope === 'all' || evScope === targetScope) {
+        return ev;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Генерирует список дат YYYY-MM-DD внутри периода [startDate..endDate] по выбранным дням недели (1=Пн..6=Сб).
+ * @param {string} startDate
+ * @param {string} endDate
+ * @param {Array<number>} weekdays
+ * @returns {Array<string>}
+ */
+export function generateDatesByWeekdays(startDate, endDate, weekdays) {
+  if (!startDate || !endDate || !Array.isArray(weekdays) || weekdays.length === 0) return [];
+  const start = new Date(startDate + 'T00:00:00');
+  const end = new Date(endDate + 'T00:00:00');
+  if (isNaN(start.getTime()) || isNaN(end.getTime()) || start > end) return [];
+
+  const result = [];
+  const cursor = new Date(start.getTime());
+  let guard = 0;
+  while (cursor <= end && guard < 200) {
+    guard += 1;
+    const jsDay = cursor.getDay(); // 0=Вс, 1=Пн..6=Сб
+    if (weekdays.includes(jsDay)) {
+      result.push([
+        cursor.getFullYear(),
+        String(cursor.getMonth() + 1).padStart(2, '0'),
+        String(cursor.getDate()).padStart(2, '0')
+      ].join('-'));
+    }
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return result;
+}
 
 export function getRoleLabel(role) {
   const map = {

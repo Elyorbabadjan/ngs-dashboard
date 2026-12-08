@@ -334,7 +334,7 @@ function renderWorkspaceViews() {
   updateReportsCounter();
   renderSidebarDepartments();
 
-  renderDashboard(appState.events, appState.activeRole, usersMap, appState.user, appState.activeNav);
+  renderDashboard(appState.events, appState.activeRole, usersMap, appState.user, appState.activeNav, appState.classes);
   if (appState.activeRole === 'admin' || appState.activeRole === 'org_admin') {
     renderAdminPanels(appState.events, appState.users, appState.classes, appState.activeRole);
   }

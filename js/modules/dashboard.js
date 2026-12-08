@@ -1,12 +1,18 @@
 /**
  * Модуль «Обзор и календарь», «План таблицей» (для не-админов) и «Фотоотчёты».
- * Mobile-First (< 768px): 3 плашки направлений, одноколоночная лента по датам,
- * Optimistic UI, галерея фотоотчёта с прямым скачиванием.
+ * Этап 2: 3 категории (school, class, project), охват по звеньям, блокировка дат,
+ * напарники (Assistant_ID), долгосрочные проекты с этапами подготовки,
+ * Optimistic UI и галерея фотоотчёта с прямым скачиванием.
  */
 
 import { apiRequest, getLocalCache, setLocalCache } from './api.js';
 import {
-  DIRECTIONS,
+  CATEGORIES,
+  normalizeCategory,
+  getCategoryLabel,
+  normalizeScope,
+  getScopeLabel,
+  findBlockingSchoolEvent,
   escapeHtml,
   formatDateRu,
   isEventDone,
@@ -49,6 +55,7 @@ export function saveCachedEvents(userId, events) {
 let state = {
   events: [],
   usersMap: {},
+  classes: [],
   activeRole: 'teacher',
   currentUser: null,
   activeNav: 'overview',
@@ -56,22 +63,19 @@ let state = {
   anchorDate: new Date(),
   filters: {
     search: '',
-    category: '',
+    category: '', // '' | 'school' | 'class' | 'project'
     department: '',
     status: ''
   },
   detailEvent: null,
   uploadTargetEvent: null,
+  uploadPrepDate: '',
   compressedPhotos: []
 };
 
 let eventsBound = false;
 let onDataUpdated = null;
 
-/**
- * Инициализирует обработчики событий дашборда, календаря и модальных окон.
- * @param {Function} refreshCallback
- */
 export function initDashboardModule(refreshCallback) {
   onDataUpdated = refreshCallback;
   if (eventsBound) return;
@@ -116,6 +120,19 @@ export function initDashboardModule(refreshCallback) {
         return;
       }
 
+      if (e.target.closest('[data-action="open-create-class-event"]')) {
+        openCreateClassEventModal();
+        return;
+      }
+
+      const prepBtn = e.target.closest('[data-action="complete-prep-step"]');
+      if (prepBtn) {
+        const evId = prepBtn.getAttribute('data-event-id');
+        const prepDate = prepBtn.getAttribute('data-prep-date');
+        handleCompletePrepStep(evId, prepDate, true);
+        return;
+      }
+
       const calModeBtn = e.target.closest('[data-cal-mode]');
       if (calModeBtn) {
         state.calendarMode = calModeBtn.getAttribute('data-cal-mode');
@@ -132,7 +149,9 @@ export function initDashboardModule(refreshCallback) {
 
       const uploadBtn = e.target.closest('[data-action="open-upload"]');
       if (uploadBtn) {
-        openPhotoUploadModal(uploadBtn.getAttribute('data-event-id'));
+        const evId = uploadBtn.getAttribute('data-event-id');
+        const prepDate = uploadBtn.getAttribute('data-prep-date') || '';
+        openPhotoUploadModal(evId, prepDate);
         return;
       }
 
@@ -143,7 +162,6 @@ export function initDashboardModule(refreshCallback) {
     });
   }
 
-  // Перерисовка при переходе через мобильный брейкпоинт (768px)
   const mq = window.matchMedia('(max-width: 767px)');
   if (mq && typeof mq.addEventListener === 'function') {
     mq.addEventListener('change', () => {
@@ -158,6 +176,22 @@ export function initDashboardModule(refreshCallback) {
   const detailModal = document.getElementById('eventDetailsModal');
   if (detailModal) {
     detailModal.addEventListener('click', (e) => {
+      const prepBtn = e.target.closest('[data-action="complete-prep-step"]');
+      if (prepBtn) {
+        const evId = prepBtn.getAttribute('data-event-id');
+        const prepDate = prepBtn.getAttribute('data-prep-date');
+        const doneAttr = prepBtn.getAttribute('data-done') !== 'false';
+        handleCompletePrepStep(evId, prepDate, doneAttr);
+        return;
+      }
+      const uploadPrepBtn = e.target.closest('[data-action="open-upload"]');
+      if (uploadPrepBtn) {
+        const evId = uploadPrepBtn.getAttribute('data-event-id');
+        const prepDate = uploadPrepBtn.getAttribute('data-prep-date') || '';
+        closeEventDetailsModal();
+        openPhotoUploadModal(evId, prepDate);
+        return;
+      }
       if (e.target === detailModal || e.target.closest('[data-close-modal="eventDetailsModal"]')) {
         closeEventDetailsModal();
       }
@@ -170,7 +204,7 @@ export function initDashboardModule(refreshCallback) {
       if (!state.detailEvent) return;
       const targetId = state.detailEvent.event_id;
       closeEventDetailsModal();
-      openPhotoUploadModal(targetId);
+      openPhotoUploadModal(targetId, '');
     });
   }
 
@@ -198,6 +232,31 @@ export function initDashboardModule(refreshCallback) {
     });
   }
 
+  // Модалка «Добавить мероприятие с классом» (учитель)
+  const clsModal = document.getElementById('createClassEventModal');
+  if (clsModal) {
+    clsModal.addEventListener('click', (e) => {
+      if (e.target === clsModal || e.target.closest('[data-close-modal="createClassEventModal"]')) {
+        clsModal.classList.add('hidden');
+      }
+    });
+  }
+  const toggleAsstBtn = document.getElementById('toggleAssistantBtn');
+  if (toggleAsstBtn) {
+    toggleAsstBtn.addEventListener('click', () => {
+      document.getElementById('clsEvAssistantWrap')?.classList.toggle('hidden');
+    });
+  }
+  const clsDateInput = document.getElementById('clsEvDate');
+  const clsClassSelect = document.getElementById('clsEvClass');
+  if (clsDateInput) clsDateInput.addEventListener('change', validateClassEventDateLock);
+  if (clsClassSelect) clsClassSelect.addEventListener('change', validateClassEventDateLock);
+
+  const clsForm = document.getElementById('createClassEventForm');
+  if (clsForm) {
+    clsForm.addEventListener('submit', handleCreateClassEventSubmit);
+  }
+
   // Модалка загрузки фотоотчёта
   const photoModal = document.getElementById('photoUploadModal');
   if (photoModal) {
@@ -214,14 +273,10 @@ export function initDashboardModule(refreshCallback) {
   }
 
   const photoInput = document.getElementById('photoFileInput');
-  if (photoInput) {
-    photoInput.addEventListener('change', handlePhotoFilesSelected);
-  }
+  if (photoInput) photoInput.addEventListener('change', handlePhotoFilesSelected);
 
   const photoForm = document.getElementById('photoUploadForm');
-  if (photoForm) {
-    photoForm.addEventListener('submit', handlePhotoUploadSubmit);
-  }
+  if (photoForm) photoForm.addEventListener('submit', handlePhotoUploadSubmit);
 }
 
 export function applyExternalFilters(patch) {
@@ -231,19 +286,20 @@ export function applyExternalFilters(patch) {
   if (patch.department !== undefined) {
     state.filters.department = String(patch.department || '');
   }
-  renderDashboard(state.events, state.activeRole, state.usersMap, state.currentUser, state.activeNav);
+  renderDashboard(state.events, state.activeRole, state.usersMap, state.currentUser, state.activeNav, state.classes);
 }
 
 export function getActiveDepartmentFilter() {
   return state.filters.department;
 }
 
-export function renderDashboard(events, activeRole, usersMap = {}, currentUser = null, activeNav = 'overview') {
+export function renderDashboard(events, activeRole, usersMap = {}, currentUser = null, activeNav = 'overview', classes = []) {
   state.events = Array.isArray(events) ? events : [];
   state.activeRole = activeRole;
   state.usersMap = usersMap;
   state.currentUser = currentUser;
   state.activeNav = activeNav;
+  state.classes = Array.isArray(classes) ? classes : [];
 
   if (activeNav === 'overview') {
     renderOverviewTab();
@@ -274,6 +330,25 @@ function isManagerRole(role) {
   return ['admin', 'director', 'org_admin', 'monitor', 'monitoring'].includes(role);
 }
 
+function canUserUploadForEvent(ev) {
+  const userId = String(state.currentUser?.user_id || '').trim();
+  const cat = normalizeCategory(ev.category);
+  const isOwner = String(ev.responsible_id || '').trim() === userId;
+  const isAssistant = String(ev.assistant_id || '').trim() === userId;
+
+  if (isAssistant && !isOwner) return false;
+  if (state.activeRole === 'admin') return true;
+  if (cat === 'school' && state.activeRole === 'org_admin') return true;
+  return isOwner;
+}
+
+function isUserAssistantForEvent(ev) {
+  const userId = String(state.currentUser?.user_id || '').trim();
+  return Boolean(userId) &&
+    String(ev.assistant_id || '').trim() === userId &&
+    String(ev.responsible_id || '').trim() !== userId;
+}
+
 // === Вкладка 1: «Обзор и календарь» ===
 
 function renderOverviewTab() {
@@ -291,12 +366,11 @@ function renderOverviewTab() {
   const departments = Array.from(
     new Set(events.map((ev) => String(ev.department || '').trim()).filter(Boolean))
   ).sort();
-  const categories = Array.from(
-    new Set(DIRECTIONS.concat(events.map((ev) => String(ev.category || '').trim()).filter(Boolean)))
-  );
   const statuses = Array.from(
     new Set(events.map((ev) => String(ev.status || 'Pending').trim()).filter(Boolean))
   );
+
+  const isTeacher = state.activeRole === 'teacher';
 
   container.innerHTML = `
     <div class="dashboard-greeting-bar">
@@ -304,15 +378,21 @@ function renderOverviewTab() {
         <div class="meta-overline">${escapeHtml(greetingInfo.overline)}</div>
         <h1 class="greeting-title">${escapeHtml(greetingInfo.greeting)}</h1>
       </div>
+      ${isTeacher ? `
+        <button type="button" class="btn btn-primary" data-action="open-create-class-event">
+          <i data-lucide="plus"></i>
+          <span>Добавить мероприятие с классом</span>
+        </button>
+      ` : ''}
     </div>
 
     <div class="direction-pills" role="tablist" aria-label="Направления">
       <button type="button" class="direction-pill ${state.filters.category === '' ? 'active' : ''}" data-direction-pill="">
         Все направления
       </button>
-      ${DIRECTIONS.map((dir) => `
-        <button type="button" class="direction-pill ${state.filters.category === dir ? 'active' : ''}" data-direction-pill="${escapeHtml(dir)}">
-          ${escapeHtml(dir)}
+      ${CATEGORIES.map((cat) => `
+        <button type="button" class="direction-pill ${state.filters.category === cat.key ? 'active' : ''}" data-direction-pill="${cat.key}">
+          ${escapeHtml(cat.label)}
         </button>
       `).join('')}
     </div>
@@ -388,11 +468,11 @@ function renderOverviewTab() {
     <div class="filters-bar">
       <div class="input-icon-wrap">
         <i data-lucide="search"></i>
-        <input id="filterSearch" type="text" class="input" placeholder="Поиск по названию, кафедре или учителю..." value="${escapeHtml(state.filters.search)}" />
+        <input id="filterSearch" type="text" class="input" placeholder="Поиск по названию, классу или учителю..." value="${escapeHtml(state.filters.search)}" />
       </div>
       <select id="filterCategory" class="select">
         <option value="">Все направления</option>
-        ${categories.map((c) => `<option value="${escapeHtml(c)}" ${state.filters.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+        ${CATEGORIES.map((c) => `<option value="${c.key}" ${state.filters.category === c.key ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}
       </select>
       <select id="filterDepartment" class="select">
         <option value="">Все кафедры</option>
@@ -458,7 +538,7 @@ function renderAttentionBlock(events) {
     if (isEventDone(ev.status)) return false;
     const statusLow = String(ev.status || '').trim().toLowerCase();
     if (isManager && statusLow === 'на проверке') return true;
-    if (!isManager && (statusLow === 'отклонено' || ev.date === todayIso)) return true;
+    if (!isManager && (statusLow === 'отклонено' || ev.date === todayIso || ev.end_date === todayIso)) return true;
     return isEventOverdue(ev);
   });
 
@@ -470,7 +550,7 @@ function renderAttentionBlock(events) {
       <div class="attention-head">
         <div class="attention-title-wrap">
           <i data-lucide="bell-ring"></i>
-          <span class="attention-overline">ТРЕБУЮТ ВНИМАНИЯ / НА ПРОВЕРКЕ (${urgentItems.length})</span>
+          <span class="attention-overline">ТРЕБУЮТ ВНИМАНИЯ / БЛИЖАЙШИЕ ДЕДЛАЙНЫ (${urgentItems.length})</span>
         </div>
         <span class="badge badge-deadline">Срочно</span>
       </div>
@@ -478,12 +558,46 @@ function renderAttentionBlock(events) {
         ${shown.map((ev) => `
           <button type="button" class="attention-pill" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
             <span>${escapeHtml(ev.short_title)}</span>
-            <span class="attention-pill-date">${escapeHtml(formatDateRu(ev.date))}</span>
+            <span class="attention-pill-date">${escapeHtml(formatDateRu(ev.end_date || ev.date))}</span>
           </button>
         `).join('')}
       </div>
     </div>
   `;
+}
+
+// === Разворачивание долгосрочных проектов в календарные вхождения по дням ===
+
+function expandEventsForCalendar(events) {
+  const occurrencesByDate = {};
+  const addOcc = (dateStr, item) => {
+    if (!dateStr) return;
+    if (!occurrencesByDate[dateStr]) occurrencesByDate[dateStr] = [];
+    occurrencesByDate[dateStr].push(item);
+  };
+
+  events.forEach((ev) => {
+    const cat = normalizeCategory(ev.category);
+    if (cat === 'project' && ev.project_type === 'long') {
+      const steps = Array.isArray(ev.prep_dates) ? ev.prep_dates : [];
+      steps.forEach((step) => {
+        if (step.date) {
+          addOcc(step.date, { event: ev, occType: 'prep', prepStep: step });
+        }
+      });
+      const finalDate = ev.end_date || ev.date;
+      if (finalDate) {
+        addOcc(finalDate, { event: ev, occType: 'final', prepStep: null });
+      }
+    } else {
+      const d = ev.date || ev.start_date;
+      if (d) {
+        addOcc(d, { event: ev, occType: 'single', prepStep: null });
+      }
+    }
+  });
+
+  return occurrencesByDate;
 }
 
 function renderCalendarSection() {
@@ -493,13 +607,12 @@ function renderCalendarSection() {
   const filteredEvents = getFilteredEvents();
   const isMobile = window.matchMedia('(max-width: 767px)').matches;
 
-  // На телефонах (< 768px) вместо многоколоночного календаря отображаем чистую одноколоночную ленту по датам
   if (isMobile) {
     renderMobileFeed(target, filteredEvents);
     return;
   }
 
-  const eventsByDate = groupEventsByDate(filteredEvents);
+  const occByDate = expandEventsForCalendar(filteredEvents);
   const todayIso = toIsoDate(new Date());
   const periodTitle = state.calendarMode === 'week'
     ? getWeekPeriodLabel(state.anchorDate)
@@ -509,8 +622,8 @@ function renderCalendarSection() {
   const nextLabel = state.calendarMode === 'week' ? 'След. неделя' : 'След. месяц';
 
   const bodyHtml = state.calendarMode === 'week'
-    ? renderWeekGrid(eventsByDate, todayIso)
-    : renderMonthGrid(eventsByDate, todayIso);
+    ? renderWeekGrid(occByDate, todayIso)
+    : renderMonthGrid(occByDate, todayIso);
 
   target.innerHTML = `
     <div class="calendar-shell">
@@ -539,9 +652,6 @@ function renderCalendarSection() {
   `;
 }
 
-/**
- * Одноколоночная мобильная лента карточек мероприятий, сгруппированная по датам (< 768px).
- */
 function renderMobileFeed(target, filteredEvents) {
   if (filteredEvents.length === 0) {
     target.innerHTML = `
@@ -553,65 +663,113 @@ function renderMobileFeed(target, filteredEvents) {
     return;
   }
 
-  const sorted = filteredEvents.slice().sort((a, b) => {
-    const da = String(a.date || '9999-99-99');
-    const db = String(b.date || '9999-99-99');
-    return da.localeCompare(db);
-  });
+  const occByDate = expandEventsForCalendar(filteredEvents);
+  const sortedDates = Object.keys(occByDate).sort();
 
-  const groups = {};
-  sorted.forEach((ev) => {
-    const key = String(ev.date || '').trim() || 'Без даты';
-    if (!groups[key]) groups[key] = [];
-    groups[key].push(ev);
-  });
-
-  const groupsHtml = Object.keys(groups).map((dateKey) => {
-    const dateLabel = dateKey === 'Без даты' ? 'Без даты' : formatDateRu(dateKey);
-    const cardsHtml = groups[dateKey].map((ev) => {
-      const overdue = isEventOverdue(ev);
-      const badge = getStatusBadgeInfo(ev.status, overdue);
-      const statusKind = getStatusKind(ev);
-      const isDone = isEventDone(ev.status);
-      const statusLow = String(ev.status || '').trim().toLowerCase();
-      const hasReport = statusLow === 'на проверке' || isDone || (Array.isArray(ev.file_ids) && ev.file_ids.length > 0);
-      const showResp = isManagerRole(state.activeRole);
-      const metaParts = [ev.category, ev.department, ev.stage !== 'Общешкольная' ? ev.stage : ''];
-      if (showResp && ev.responsible_id) {
-        metaParts.push(resolveResponsibleName(ev.responsible_id));
-      }
-
-      return `
-        <div class="mobile-feed-card status-${statusKind}">
-          <div class="mobile-feed-head">
-            <div class="mobile-feed-title">${escapeHtml(ev.short_title)}</div>
-            <span class="badge ${badge.cls}">${escapeHtml(badge.label)}</span>
-          </div>
-          <div class="mobile-feed-meta">${escapeHtml(metaParts.filter(Boolean).join(' • '))}</div>
-          ${hasReport ? `
-            <button type="button" class="btn btn-secondary" style="width: 100%;" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
-              <i data-lucide="images"></i>
-              <span>Смотреть и скачать фото</span>
-            </button>
-          ` : `
-            <button type="button" class="btn btn-primary" style="width: 100%;" data-action="open-upload" data-event-id="${escapeHtml(ev.event_id)}">
-              <i data-lucide="camera"></i>
-              <span>Загрузить фотоотчёт</span>
-            </button>
-          `}
-        </div>
-      `;
-    }).join('');
-
+  const groupsHtml = sortedDates.map((dateKey) => {
+    const cardsHtml = occByDate[dateKey].map((occ) => renderMobileOccCard(occ, dateKey)).join('');
     return `
       <div class="mobile-feed-group">
-        <div class="mobile-feed-date">${escapeHtml(dateLabel)}</div>
+        <div class="mobile-feed-date">${escapeHtml(formatDateRu(dateKey))}</div>
         ${cardsHtml}
       </div>
     `;
   }).join('');
 
   target.innerHTML = `<div class="mobile-feed-list">${groupsHtml}</div>`;
+}
+
+function renderMobileOccCard(occ, dateKey) {
+  const ev = occ.event;
+  const cat = normalizeCategory(ev.category);
+  const isDone = isEventDone(ev.status);
+  const badge = getStatusBadgeInfo(ev.status, isEventOverdue(ev));
+  const statusKind = getStatusKind(ev);
+  const canUpload = canUserUploadForEvent(ev);
+  const isAssistant = isUserAssistantForEvent(ev);
+  const hasReport = isDone || (Array.isArray(ev.file_ids) && ev.file_ids.length > 0);
+
+  const metaParts = [getCategoryLabel(cat)];
+  if (ev.class_name) metaParts.push(ev.class_name);
+  else if (cat === 'school') metaParts.push(getScopeLabel(ev.scope || 'all'));
+  if (ev.responsible_id) metaParts.push(resolveResponsibleName(ev.responsible_id));
+
+  let actionBtnHtml = '';
+  if (occ.occType === 'prep') {
+    const stepDone = Boolean(occ.prepStep && occ.prepStep.done);
+    if (canUpload && !isDone && !stepDone) {
+      actionBtnHtml = `
+        <button type="button" class="btn btn-primary" style="width: 100%;"
+          data-action="complete-prep-step" data-event-id="${escapeHtml(ev.event_id)}" data-prep-date="${escapeHtml(dateKey)}">
+          <i data-lucide="check"></i>
+          <span>Подготовка выполнена</span>
+        </button>
+      `;
+    } else {
+      actionBtnHtml = `
+        <button type="button" class="btn btn-secondary" style="width: 100%;" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
+          <i data-lucide="list-checks"></i>
+          <span>${stepDone ? 'Этап выполнен • Детали' : 'Открыть проект'}</span>
+        </button>
+      `;
+    }
+  } else if (hasReport) {
+    actionBtnHtml = `
+      <button type="button" class="btn btn-secondary" style="width: 100%;" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
+        <i data-lucide="images"></i>
+        <span>Смотреть и скачать фото</span>
+      </button>
+    `;
+  } else if (canUpload && !isDone) {
+    const label = occ.occType === 'final' ? 'Загрузить финальный фотоотчёт и сдать проект' : 'Загрузить фотоотчёт';
+    actionBtnHtml = `
+      <button type="button" class="btn btn-primary" style="width: 100%;" data-action="open-upload" data-event-id="${escapeHtml(ev.event_id)}">
+        <i data-lucide="camera"></i>
+        <span>${label}</span>
+      </button>
+    `;
+  } else {
+    actionBtnHtml = `
+      <button type="button" class="btn btn-secondary" style="width: 100%;" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
+        <i data-lucide="eye"></i>
+        <span>Подробнее</span>
+      </button>
+    `;
+  }
+
+  return `
+    <div class="mobile-feed-card status-${statusKind}">
+      <div class="mobile-feed-head">
+        <div class="mobile-feed-title">${escapeHtml(ev.short_title)}</div>
+        <span class="badge ${badge.cls}">${escapeHtml(badge.label)}</span>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+        ${cat === 'school' ? '<span class="badge badge-priority">Приоритет • Общешкольное</span>' : ''}
+        ${isAssistant ? '<span class="badge badge-assistant">Помощник</span>' : ''}
+        ${occ.occType === 'prep' ? '<span class="badge badge-progress">Этап подготовки</span>' : ''}
+        ${occ.occType === 'final' ? '<span class="badge badge-deadline">Финальная сдача</span>' : ''}
+      </div>
+      <div class="mobile-feed-meta">${escapeHtml(metaParts.filter(Boolean).join(' • '))}</div>
+      ${cat === 'project' && ev.project_type === 'long' ? renderProjectProgressHtml(ev) : ''}
+      ${actionBtnHtml}
+    </div>
+  `;
+}
+
+function renderProjectProgressHtml(ev) {
+  const steps = Array.isArray(ev.prep_dates) ? ev.prep_dates : [];
+  const doneCount = steps.filter((s) => Boolean(s.done)).length;
+  const pct = isEventDone(ev.status) ? 100 : (Number(ev.progress) || 0);
+  const text = steps.length > 0 ? `${doneCount}/${steps.length} этапов • ${pct}%` : `${pct}%`;
+
+  return `
+    <div class="project-progress-wrap">
+      <div class="project-progress-bar">
+        <div class="project-progress-fill ${pct >= 100 ? 'is-done' : ''}" style="width: ${pct}%"></div>
+      </div>
+      <div class="project-progress-text">${escapeHtml(text)}</div>
+    </div>
+  `;
 }
 
 // === Вкладка 2: «План таблицей» (для director / teacher) ===
@@ -623,9 +781,6 @@ function renderTableTab() {
   const departments = Array.from(
     new Set(state.events.map((ev) => String(ev.department || '').trim()).filter(Boolean))
   ).sort();
-  const categories = Array.from(
-    new Set(DIRECTIONS.concat(state.events.map((ev) => String(ev.category || '').trim()).filter(Boolean)))
-  );
   const statuses = Array.from(
     new Set(state.events.map((ev) => String(ev.status || 'Pending').trim()).filter(Boolean))
   );
@@ -636,6 +791,12 @@ function renderTableTab() {
         <h1 class="greeting-title">План таблицей</h1>
         <p class="section-subtitle">Полный список мероприятий с фильтрацией по направлениям и статусам</p>
       </div>
+      ${state.activeRole === 'teacher' ? `
+        <button type="button" class="btn btn-primary" data-action="open-create-class-event">
+          <i data-lucide="plus"></i>
+          <span>Добавить мероприятие с классом</span>
+        </button>
+      ` : ''}
     </div>
 
     <div class="filters-bar">
@@ -645,7 +806,7 @@ function renderTableTab() {
       </div>
       <select id="filterCategory" class="select">
         <option value="">Все направления</option>
-        ${categories.map((c) => `<option value="${escapeHtml(c)}" ${state.filters.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+        ${CATEGORIES.map((c) => `<option value="${c.key}" ${state.filters.category === c.key ? 'selected' : ''}>${escapeHtml(c.label)}</option>`).join('')}
       </select>
       <select id="filterDepartment" class="select">
         <option value="">Все кафедры</option>
@@ -684,7 +845,7 @@ function renderTableBody() {
         <thead>
           <tr>
             <th>Мероприятие</th>
-            <th>Направление / Кафедра</th>
+            <th>Направление / Класс</th>
             <th>Ответственный</th>
             <th>Срок</th>
             <th>Статус</th>
@@ -692,21 +853,28 @@ function renderTableBody() {
         </thead>
         <tbody>
           ${filtered.map((ev) => {
-            const overdue = isEventOverdue(ev);
-            const badge = getStatusBadgeInfo(ev.status, overdue);
+            const badge = getStatusBadgeInfo(ev.status, isEventOverdue(ev));
             const respName = resolveResponsibleName(ev.responsible_id);
+            const cat = normalizeCategory(ev.category);
+            const period = ev.project_type === 'long' && ev.start_date && ev.end_date
+              ? `${formatDateRu(ev.start_date)} — ${formatDateRu(ev.end_date)}`
+              : formatDateRu(ev.date);
+
             return `
               <tr data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}" style="cursor: pointer;">
                 <td class="td-primary">
                   <div class="cell-title">${escapeHtml(ev.short_title)}</div>
                   <div class="cell-sub">${escapeHtml(ev.event_id)}</div>
                 </td>
-                <td data-label="Направление / Кафедра">
-                  <div>${escapeHtml(ev.category || '—')}</div>
-                  <div class="cell-sub">${escapeHtml(ev.department || '—')}</div>
+                <td data-label="Направление / Класс">
+                  <div>${escapeHtml(getCategoryLabel(cat))}</div>
+                  <div class="cell-sub">${escapeHtml(ev.class_name || (cat === 'school' ? getScopeLabel(ev.scope) : ev.department) || '—')}</div>
                 </td>
-                <td data-label="Ответственный">${escapeHtml(respName)}</td>
-                <td data-label="Срок">${escapeHtml(formatDateRu(ev.date))}</td>
+                <td data-label="Ответственный">
+                  <div>${escapeHtml(respName)}</div>
+                  ${ev.assistant_id ? `<div class="cell-sub">Помощник: ${escapeHtml(resolveResponsibleName(ev.assistant_id))}</div>` : ''}
+                </td>
+                <td data-label="Срок">${escapeHtml(period)}</td>
                 <td data-label="Статус">
                   <span class="badge ${badge.cls}">${escapeHtml(badge.label)}</span>
                 </td>
@@ -738,7 +906,7 @@ function renderReportsTab() {
     <div class="section-header">
       <div>
         <h1 class="greeting-title">Фотоотчёты</h1>
-        <p class="section-subtitle">${isManager ? 'Просмотр и скачивание загруженных фотоотчётов' : 'Загрузка и скачивание ваших фотоотчётов'}</p>
+        <p class="section-subtitle">${isManager ? 'Просмотр и скачивание загруженных фотоотчётов' : 'Загрузка и скачивание фотоотчётов'}</p>
       </div>
     </div>
 
@@ -752,9 +920,8 @@ function renderReportsTab() {
         ${relevant.map((ev) => {
           const badge = getStatusBadgeInfo(ev.status, isEventOverdue(ev));
           const isDone = isEventDone(ev.status);
-          const isRejected = String(ev.status || '').toLowerCase() === 'отклонено';
-          const statusLow = String(ev.status || '').trim().toLowerCase();
-          const hasReport = statusLow === 'на проверке' || isDone || (Array.isArray(ev.file_ids) && ev.file_ids.length > 0);
+          const canUpload = canUserUploadForEvent(ev);
+          const hasReport = isDone || (Array.isArray(ev.file_ids) && ev.file_ids.length > 0);
 
           return `
             <div class="task-card">
@@ -763,15 +930,10 @@ function renderReportsTab() {
                 <span class="badge ${badge.cls}">${escapeHtml(badge.label)}</span>
               </div>
               <div class="task-card-meta">
-                <span><i data-lucide="calendar"></i>${escapeHtml(formatDateRu(ev.date))}</span>
-                <span><i data-lucide="building-2"></i>${escapeHtml(ev.department || '—')}</span>
-                ${isManager ? `<span><i data-lucide="user"></i>${escapeHtml(resolveResponsibleName(ev.responsible_id))}</span>` : ''}
+                <span><i data-lucide="calendar"></i>${escapeHtml(formatDateRu(ev.end_date || ev.date))}</span>
+                <span><i data-lucide="folder"></i>${escapeHtml(getCategoryLabel(ev.category))}</span>
+                <span><i data-lucide="user"></i>${escapeHtml(resolveResponsibleName(ev.responsible_id))}</span>
               </div>
-              ${isRejected && ev.admin_comment ? `
-                <div class="task-comment-box">
-                  <strong>Комментарий администратора:</strong> ${escapeHtml(ev.admin_comment)}
-                </div>
-              ` : ''}
               <div class="row-actions">
                 ${hasReport ? `
                   <button type="button" class="btn btn-secondary btn-sm" style="flex: 1;" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
@@ -779,7 +941,7 @@ function renderReportsTab() {
                     <span>Смотреть и скачать фото</span>
                   </button>
                 ` : ''}
-                ${!isDone ? `
+                ${canUpload && !isDone ? `
                   <button type="button" class="btn btn-primary btn-sm" style="flex: 1;" data-action="open-upload" data-event-id="${escapeHtml(ev.event_id)}">
                     <i data-lucide="camera"></i>
                     <span>Загрузить фото</span>
@@ -798,7 +960,7 @@ function renderReportsTab() {
 
 function getFilteredEvents() {
   return state.events.filter((ev) => {
-    if (state.filters.category && String(ev.category || '').trim() !== state.filters.category) {
+    if (state.filters.category && normalizeCategory(ev.category) !== state.filters.category) {
       return false;
     }
     if (state.filters.department && String(ev.department || '').trim() !== state.filters.department) {
@@ -809,13 +971,15 @@ function getFilteredEvents() {
     }
     if (state.filters.search) {
       const respName = resolveResponsibleName(ev.responsible_id);
+      const asstName = ev.assistant_id ? resolveResponsibleName(ev.assistant_id) : '';
       const haystack = [
         ev.event_id,
         ev.short_title,
         ev.department,
-        ev.category,
-        ev.stage,
-        respName
+        ev.class_name,
+        getCategoryLabel(ev.category),
+        respName,
+        asstName
       ].join(' ').toLowerCase();
       if (!haystack.includes(state.filters.search)) {
         return false;
@@ -840,7 +1004,7 @@ function handleCalendarNavigation(direction) {
   renderIcons();
 }
 
-function renderWeekGrid(eventsByDate, todayIso) {
+function renderWeekGrid(occByDate, todayIso) {
   const monday = getMonday(state.anchorDate);
   const colsHtml = [];
 
@@ -848,7 +1012,7 @@ function renderWeekGrid(eventsByDate, todayIso) {
     const dayDate = new Date(monday.getTime());
     dayDate.setDate(monday.getDate() + i);
     const iso = toIsoDate(dayDate);
-    const dayEvents = eventsByDate[iso] || [];
+    const dayOccs = occByDate[iso] || [];
     const isToday = iso === todayIso;
 
     colsHtml.push(`
@@ -858,9 +1022,9 @@ function renderWeekGrid(eventsByDate, todayIso) {
           <span class="cal-day-num">${dayDate.getDate()} ${MONTH_NAMES_GEN[dayDate.getMonth()]}</span>
         </div>
         <div class="cal-day-body">
-          ${dayEvents.length === 0
+          ${dayOccs.length === 0
             ? '<div class="cal-day-empty">Нет событий</div>'
-            : dayEvents.map((ev) => renderCalendarEventCard(ev)).join('')}
+            : dayOccs.map((occ) => renderCalendarOccCard(occ)).join('')}
         </div>
       </div>
     `);
@@ -869,7 +1033,7 @@ function renderWeekGrid(eventsByDate, todayIso) {
   return `<div class="calendar-week-grid">${colsHtml.join('')}</div>`;
 }
 
-function renderMonthGrid(eventsByDate, todayIso) {
+function renderMonthGrid(occByDate, todayIso) {
   const year = state.anchorDate.getFullYear();
   const month = state.anchorDate.getMonth();
   const firstOfMonth = new Date(year, month, 1);
@@ -885,12 +1049,12 @@ function renderMonthGrid(eventsByDate, todayIso) {
     const iso = toIsoDate(cursor);
     const isOutside = cursor.getMonth() !== month;
     const isToday = iso === todayIso;
-    const dayEvents = eventsByDate[iso] || [];
+    const dayOccs = occByDate[iso] || [];
 
     cellsHtml.push(`
       <div class="cal-month-cell ${isOutside ? 'is-outside' : ''} ${isToday ? 'is-today' : ''}">
         <div class="cal-month-date">${cursor.getDate()}</div>
-        ${dayEvents.map((ev) => renderCalendarEventCard(ev)).join('')}
+        ${dayOccs.map((occ) => renderCalendarOccCard(occ)).join('')}
       </div>
     `);
     cursor.setDate(cursor.getDate() + 1);
@@ -904,11 +1068,27 @@ function renderMonthGrid(eventsByDate, todayIso) {
   `;
 }
 
-function renderCalendarEventCard(ev) {
+function renderCalendarOccCard(occ) {
+  const ev = occ.event;
+  const cat = normalizeCategory(ev.category);
   const statusKind = getStatusKind(ev);
-  const showResp = isManagerRole(state.activeRole);
-  const dept = ev.department || ev.category || '';
-  const resp = showResp && ev.responsible_id ? resolveResponsibleName(ev.responsible_id) : '';
+  const isAssistant = isUserAssistantForEvent(ev);
+  const metaParts = [ev.class_name || getCategoryLabel(cat)];
+  if (ev.responsible_id) {
+    metaParts.push(resolveResponsibleName(ev.responsible_id));
+  }
+
+  let tagHtml = '';
+  if (cat === 'school') {
+    tagHtml = '<span class="badge badge-priority" style="font-size: 0.68rem; padding: 1px 6px;">Приоритет</span>';
+  } else if (occ.occType === 'prep') {
+    const stepDone = Boolean(occ.prepStep && occ.prepStep.done);
+    tagHtml = `<span class="badge ${stepDone ? 'badge-done' : 'badge-progress'}" style="font-size: 0.68rem; padding: 1px 6px;">${stepDone ? 'Этап готов' : 'Подготовка'}</span>`;
+  } else if (occ.occType === 'final') {
+    tagHtml = '<span class="badge badge-deadline" style="font-size: 0.68rem; padding: 1px 6px;">Сдача проекта</span>';
+  } else if (isAssistant) {
+    tagHtml = '<span class="badge badge-assistant" style="font-size: 0.68rem; padding: 1px 6px;">Помощник</span>';
+  }
 
   return `
     <div role="button" tabindex="0" class="cal-event-card status-${statusKind}" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
@@ -916,29 +1096,19 @@ function renderCalendarEventCard(ev) {
         <span class="cal-event-title">${escapeHtml(ev.short_title)}</span>
         <span class="cal-status-dot status-${statusKind}"></span>
       </div>
-      <div class="cal-event-meta">${escapeHtml([dept, resp].filter(Boolean).join(' • '))}</div>
+      ${tagHtml ? `<div>${tagHtml}</div>` : ''}
+      <div class="cal-event-meta">${escapeHtml(metaParts.filter(Boolean).join(' • '))}</div>
     </div>
   `;
 }
 
 function getStatusKind(ev) {
   const low = String(ev.status || 'Pending').trim().toLowerCase();
-  if (low === 'выполнено' || low === 'done' || low === 'approved') return 'done';
+  if (low === 'completed' || low === 'выполнено' || low === 'done' || low === 'approved') return 'done';
   if (low === 'в работе') return 'progress';
   if (low === 'на проверке' || low === 'перенесено') return 'warning';
   if (low === 'отклонено' || low === 'rejected' || isEventOverdue(ev)) return 'danger';
   return 'neutral';
-}
-
-function groupEventsByDate(events) {
-  const map = {};
-  events.forEach((ev) => {
-    const d = String(ev.date || '').trim();
-    if (!d) return;
-    if (!map[d]) map[d] = [];
-    map[d].push(ev);
-  });
-  return map;
 }
 
 function getMonday(date) {
@@ -964,6 +1134,133 @@ function getWeekPeriodLabel(anchor) {
   return `${mon.getDate()} ${MONTH_NAMES_GEN[mon.getMonth()]} — ${sat.getDate()} ${MONTH_NAMES_GEN[sat.getMonth()]} ${sat.getFullYear()}`;
 }
 
+// === Создание классного мероприятия учителем (с проверкой блокировки дат) ===
+
+function openCreateClassEventModal() {
+  const modal = document.getElementById('createClassEventModal');
+  if (!modal) return;
+
+  const user = state.currentUser || {};
+  const userScope = normalizeScope(user.stage);
+
+  // Фильтруем классы по звену учителя (если не 'all')
+  const availableClasses = state.classes.filter((c) => {
+    if (userScope === 'all') return true;
+    return normalizeScope(c.stage) === userScope;
+  });
+
+  const classSelect = document.getElementById('clsEvClass');
+  if (classSelect) {
+    classSelect.innerHTML = availableClasses.length > 0
+      ? availableClasses.map((c) => `<option value="${escapeHtml(c.class_id)}" data-name="${escapeHtml(c.name)}" data-stage="${escapeHtml(c.stage)}">${escapeHtml(c.name)} (${escapeHtml(c.stage)})</option>`).join('')
+      : '<option value="">Нет классов в справочнике</option>';
+  }
+
+  const respInput = document.getElementById('clsEvResponsibleName');
+  if (respInput) respInput.value = user.full_name || '';
+
+  const asstSelect = document.getElementById('clsEvAssistant');
+  if (asstSelect) {
+    const others = Object.values(state.usersMap).filter(
+      (u) => u.status === 'Active' && u.user_id !== user.user_id
+    );
+    asstSelect.innerHTML = [
+      '<option value="">Без помощника</option>',
+      ...others.map((u) => `<option value="${escapeHtml(u.user_id)}">${escapeHtml(u.full_name)} (${escapeHtml(u.department || 'Учитель')})</option>`)
+    ].join('');
+  }
+
+  document.getElementById('clsEvAssistantWrap')?.classList.add('hidden');
+  document.getElementById('clsEvTitle').value = '';
+  document.getElementById('clsEvDate').value = toIsoDate(new Date());
+  validateClassEventDateLock();
+
+  modal.classList.remove('hidden');
+  renderIcons();
+}
+
+function validateClassEventDateLock() {
+  const dateVal = document.getElementById('clsEvDate')?.value || '';
+  const classSelect = document.getElementById('clsEvClass');
+  const selectedOption = classSelect?.selectedOptions?.[0];
+  const classStage = selectedOption ? selectedOption.getAttribute('data-stage') : state.currentUser?.stage;
+  const targetScope = normalizeScope(classStage);
+
+  const conflict = findBlockingSchoolEvent(state.events, dateVal, targetScope);
+  const warnBox = document.getElementById('clsEvDateWarning');
+  const submitBtn = document.getElementById('clsEvSubmitBtn');
+
+  if (conflict) {
+    if (warnBox) {
+      warnBox.querySelector('span').textContent = `Эта дата занята общешкольным мероприятием «${conflict.short_title}». Выберите другую дату.`;
+      warnBox.classList.remove('hidden');
+    }
+    if (submitBtn) submitBtn.disabled = true;
+  } else {
+    if (warnBox) warnBox.classList.add('hidden');
+    if (submitBtn) submitBtn.disabled = false;
+  }
+}
+
+async function handleCreateClassEventSubmit(e) {
+  e.preventDefault();
+  const dateVal = document.getElementById('clsEvDate').value;
+  const titleVal = document.getElementById('clsEvTitle').value.trim();
+  const classSelect = document.getElementById('clsEvClass');
+  const selectedOpt = classSelect?.selectedOptions?.[0];
+  const classId = classSelect?.value || '';
+  const className = selectedOpt ? selectedOpt.getAttribute('data-name') : '';
+  const classStage = selectedOpt ? selectedOpt.getAttribute('data-stage') : (state.currentUser?.stage || 'Общешкольная');
+  const assistantId = document.getElementById('clsEvAssistant')?.value || '';
+
+  try {
+    await apiRequest('addEvent', {
+      category: 'class',
+      date: dateVal,
+      class_id: classId,
+      class_name: className,
+      stage: classStage,
+      department: state.currentUser?.department || '',
+      short_title: titleVal,
+      assistant_id: assistantId
+    });
+    document.getElementById('createClassEventModal').classList.add('hidden');
+    showToast('Мероприятие с классом создано.', 'success');
+    if (typeof onDataUpdated === 'function') await onDataUpdated();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+// === Этапы долгосрочного проекта ===
+
+async function handleCompletePrepStep(eventId, prepDate, doneVal) {
+  const ev = state.events.find((item) => item.event_id === eventId);
+  if (!ev) return;
+
+  try {
+    const res = await apiRequest('completePrepStep', {
+      event_id: eventId,
+      prep_date: prepDate,
+      done: doneVal
+    });
+    if (res.data) {
+      ev.prep_dates = res.data.prep_dates;
+      ev.progress = res.data.progress;
+      if (state.currentUser?.user_id) {
+        saveCachedEvents(state.currentUser.user_id, state.events);
+      }
+    }
+    showToast(`Этап подготовки отмечен (${res.data.progress}%).`, 'success');
+    renderDashboard(state.events, state.activeRole, state.usersMap, state.currentUser, state.activeNav, state.classes);
+    if (state.detailEvent && state.detailEvent.event_id === eventId) {
+      openEventDetailsModal(eventId);
+    }
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
 // === Модальное окно деталей и галереи с прямым скачиванием фото ===
 
 function getEventDownloadUrls(ev) {
@@ -981,14 +1278,51 @@ function openEventDetailsModal(eventId) {
   if (!ev) return;
 
   state.detailEvent = ev;
+  const cat = normalizeCategory(ev.category);
   const badge = getStatusBadgeInfo(ev.status, isEventOverdue(ev));
   const isDone = isEventDone(ev.status);
-  const statusLow = String(ev.status || '').trim().toLowerCase();
+  const canUpload = canUserUploadForEvent(ev);
+  const isAssistant = isUserAssistantForEvent(ev);
   const fileIds = Array.isArray(ev.file_ids) ? ev.file_ids : [];
-  const hasReport = statusLow === 'на проверке' || isDone || fileIds.length > 0;
+  const hasReport = isDone || fileIds.length > 0;
 
   document.getElementById('detailEventTitle').textContent = ev.short_title || 'Мероприятие';
   document.getElementById('detailEventId').textContent = ev.event_id || '';
+
+  const prepSteps = Array.isArray(ev.prep_dates) ? ev.prep_dates : [];
+  const prepStepsHtml = cat === 'project' && ev.project_type === 'long' && prepSteps.length > 0
+    ? `
+      <div style="margin-bottom: 16px;">
+        ${renderProjectProgressHtml(ev)}
+        <div class="prep-steps-list">
+          ${prepSteps.map((step) => `
+            <div class="prep-step-row">
+              <div>
+                <strong>${escapeHtml(formatDateRu(step.date))}</strong>
+                <span class="badge ${step.done ? 'badge-done' : 'badge-neutral'}" style="margin-left: 8px;">
+                  ${step.done ? 'Выполнено' : 'В плане'}
+                </span>
+              </div>
+              ${canUpload && !isDone ? `
+                <div class="row-actions">
+                  ${!step.done ? `
+                    <button type="button" class="btn btn-primary btn-sm" data-action="complete-prep-step" data-event-id="${escapeHtml(ev.event_id)}" data-prep-date="${escapeHtml(step.date)}" data-done="true">
+                      <i data-lucide="check"></i>
+                      <span>Подготовка выполнена</span>
+                    </button>
+                  ` : ''}
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="open-upload" data-event-id="${escapeHtml(ev.event_id)}" data-prep-date="${escapeHtml(step.date)}">
+                    <i data-lucide="camera"></i>
+                    <span>Фото</span>
+                  </button>
+                </div>
+              ` : ''}
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    `
+    : '';
 
   const galleryHtml = fileIds.length > 0
     ? `
@@ -1012,11 +1346,20 @@ function openEventDetailsModal(eventId) {
       </div>
     `
     : (hasReport
-      ? '<div class="detail-report-box">Фотоотчёт загружен (статус: ' + escapeHtml(badge.label) + '). Ссылки обновятся через несколько секунд.</div>'
+      ? '<div class="detail-report-box">Фотоотчёт загружен (статус: ' + escapeHtml(badge.label) + ').</div>'
       : '');
+
+  const dateText = ev.project_type === 'long' && ev.start_date && ev.end_date
+    ? `${formatDateRu(ev.start_date)} — ${formatDateRu(ev.end_date)}`
+    : formatDateRu(ev.date);
 
   const bodyEl = document.getElementById('detailEventBody');
   bodyEl.innerHTML = `
+    <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px;">
+      ${cat === 'school' ? '<span class="badge badge-priority">Приоритет • Общешкольное</span>' : ''}
+      ${isAssistant ? '<span class="badge badge-assistant">Вы назначены помощником</span>' : ''}
+    </div>
+
     <div class="detail-list">
       <div class="detail-row">
         <span class="detail-label">Статус</span>
@@ -1024,45 +1367,57 @@ function openEventDetailsModal(eventId) {
       </div>
       <div class="detail-row">
         <span class="detail-label">Направление</span>
-        <span class="detail-value">${escapeHtml(ev.category || '—')}</span>
+        <span class="detail-value">${escapeHtml(getCategoryLabel(cat))}</span>
       </div>
+      ${cat === 'school' ? `
+        <div class="detail-row">
+          <span class="detail-label">Охват</span>
+          <span class="detail-value">${escapeHtml(getScopeLabel(ev.scope || 'all'))}</span>
+        </div>
+      ` : ''}
+      ${ev.class_name ? `
+        <div class="detail-row">
+          <span class="detail-label">Класс</span>
+          <span class="detail-value">${escapeHtml(ev.class_name)}</span>
+        </div>
+      ` : ''}
       <div class="detail-row">
-        <span class="detail-label">Кафедра / Класс</span>
-        <span class="detail-value">${escapeHtml(ev.department || '—')}${ev.stage && ev.stage !== 'Общешкольная' ? ' • ' + escapeHtml(ev.stage) : ''}</span>
-      </div>
-      <div class="detail-row">
-        <span class="detail-label">Срок</span>
-        <span class="detail-value">${escapeHtml(formatDateRu(ev.date))}</span>
+        <span class="detail-label">Дата / Период</span>
+        <span class="detail-value">${escapeHtml(dateText)}</span>
       </div>
       <div class="detail-row">
         <span class="detail-label">Ответственный</span>
         <span class="detail-value">${escapeHtml(resolveResponsibleName(ev.responsible_id))}</span>
       </div>
-      ${ev.full_description ? `
+      ${ev.assistant_id ? `
         <div class="detail-row">
-          <span class="detail-label">Описание</span>
-          <span class="detail-value">${escapeHtml(ev.full_description)}</span>
+          <span class="detail-label">Помощник</span>
+          <span class="detail-value">${escapeHtml(resolveResponsibleName(ev.assistant_id))}</span>
         </div>
       ` : ''}
       ${ev.report_note ? `
         <div class="detail-row">
-          <span class="detail-label">Комментарий учителя</span>
+          <span class="detail-label">Комментарий</span>
           <span class="detail-value">${escapeHtml(ev.report_note)}</span>
         </div>
       ` : ''}
     </div>
 
-    ${ev.admin_comment ? `
-      <div class="task-comment-box" style="margin-bottom: 14px;">
-        <strong>Комментарий администратора:</strong> ${escapeHtml(ev.admin_comment)}
-      </div>
-    ` : ''}
-
+    ${prepStepsHtml}
     ${galleryHtml}
   `;
 
   const uploadBtn = document.getElementById('detailUploadBtn');
-  if (uploadBtn) uploadBtn.classList.toggle('hidden', isDone);
+  if (uploadBtn) {
+    const showUpload = canUpload && !isDone;
+    uploadBtn.classList.toggle('hidden', !showUpload);
+    const labelEl = uploadBtn.querySelector('span');
+    if (labelEl) {
+      labelEl.textContent = (cat === 'project' && ev.project_type === 'long')
+        ? 'Загрузить финальный фотоотчёт и сдать проект'
+        : 'Загрузить фотоотчёт';
+    }
+  }
 
   const downloadAllBtn = document.getElementById('detailDownloadAllBtn');
   if (downloadAllBtn) downloadAllBtn.classList.toggle('hidden', fileIds.length === 0);
@@ -1079,11 +1434,12 @@ function closeEventDetailsModal() {
 
 // === Модальное окно загрузки фотоотчёта ===
 
-function openPhotoUploadModal(eventId) {
+function openPhotoUploadModal(eventId, prepDate = '') {
   const ev = state.events.find((item) => item.event_id === eventId);
   if (!ev) return;
 
   state.uploadTargetEvent = ev;
+  state.uploadPrepDate = prepDate;
   state.compressedPhotos = [];
 
   const titleEl = document.getElementById('photoUploadEventTitle');
@@ -1091,7 +1447,11 @@ function openPhotoUploadModal(eventId) {
   const inputEl = document.getElementById('photoFileInput');
   const modal = document.getElementById('photoUploadModal');
 
-  if (titleEl) titleEl.textContent = ev.short_title;
+  if (titleEl) {
+    titleEl.textContent = prepDate
+      ? `${ev.short_title} (этап ${formatDateRu(prepDate)})`
+      : ev.short_title;
+  }
   if (noteEl) noteEl.value = '';
   if (inputEl) inputEl.value = '';
   renderPhotoPreviews();
@@ -1103,6 +1463,7 @@ function closePhotoUploadModal() {
   const modal = document.getElementById('photoUploadModal');
   if (modal) modal.classList.add('hidden');
   state.uploadTargetEvent = null;
+  state.uploadPrepDate = '';
   state.compressedPhotos = [];
 }
 
@@ -1174,7 +1535,9 @@ async function handlePhotoUploadSubmit(e) {
 
   const targetEvent = state.uploadTargetEvent;
   const eventId = targetEvent.event_id;
+  const prepDate = state.uploadPrepDate;
   const previousStatus = targetEvent.status;
+  const previousProgress = targetEvent.progress;
   const note = document.getElementById('photoTeacherNote')?.value.trim() || '';
   const photosPayload = state.compressedPhotos.map((photo, index) => ({
     base64: photo.base64,
@@ -1182,13 +1545,16 @@ async function handlePhotoUploadSubmit(e) {
     fileName: `${eventId}_photo_${index + 1}.jpg`
   }));
 
-  // Optimistic UI: мгновенно закрываем модалку, обновляем статус в интерфейсе и кэше
+  // Optimistic UI: авто-выполнение в статус completed (100%) без модерации
   closePhotoUploadModal();
-  targetEvent.status = 'На проверке';
-  if (state.currentUser && state.currentUser.user_id) {
+  if (!prepDate) {
+    targetEvent.status = 'completed';
+    targetEvent.progress = 100;
+  }
+  if (state.currentUser?.user_id) {
     saveCachedEvents(state.currentUser.user_id, state.events);
   }
-  renderDashboard(state.events, state.activeRole, state.usersMap, state.currentUser, state.activeNav);
+  renderDashboard(state.events, state.activeRole, state.usersMap, state.currentUser, state.activeNav, state.classes);
 
   const bgIndicator = document.getElementById('bgUploadIndicator');
   const bgText = document.getElementById('bgUploadText');
@@ -1198,25 +1564,30 @@ async function handlePhotoUploadSubmit(e) {
   try {
     const res = await apiRequest(
       'uploadPhotoReport',
-      { event_id: eventId, note, photos: photosPayload },
+      { event_id: eventId, prep_date: prepDate, note, photos: photosPayload },
       { silentLoader: true }
     );
-    if (res.data && Array.isArray(res.data.file_ids)) {
-      targetEvent.file_ids = res.data.file_ids;
-      targetEvent.file_urls = res.data.file_urls || [];
-      targetEvent.download_urls = res.data.download_urls || [];
+    if (res.data) {
+      if (Array.isArray(res.data.file_ids)) {
+        targetEvent.file_ids = res.data.file_ids;
+        targetEvent.file_urls = res.data.file_urls || [];
+        targetEvent.download_urls = res.data.download_urls || [];
+      }
+      targetEvent.status = res.data.status || 'completed';
+      targetEvent.progress = res.data.progress !== undefined ? res.data.progress : 100;
       targetEvent.report_note = note;
     }
-    showToast('Фотоотчёт успешно доставлен и отправлен на проверку.', 'success');
+    showToast('Фотоотчёт доставлен. Статус обновлён на «Выполнено».', 'success');
     if (typeof onDataUpdated === 'function') {
       await onDataUpdated();
     }
   } catch (err) {
     targetEvent.status = previousStatus;
-    if (state.currentUser && state.currentUser.user_id) {
+    targetEvent.progress = previousProgress;
+    if (state.currentUser?.user_id) {
       saveCachedEvents(state.currentUser.user_id, state.events);
     }
-    renderDashboard(state.events, state.activeRole, state.usersMap, state.currentUser, state.activeNav);
+    renderDashboard(state.events, state.activeRole, state.usersMap, state.currentUser, state.activeNav, state.classes);
     showToast(err.message || 'Не удалось загрузить фотоотчёт.', 'error');
   } finally {
     if (bgIndicator) bgIndicator.classList.add('hidden');

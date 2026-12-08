@@ -1,12 +1,19 @@
 /**
  * Административный модуль:
- * 1) «План таблицей» (для admin и org_admin): добавление (одиночное и массовое), редактирование, удаление.
- * 2) «Сотрудники и доступы» (только admin): 4 роли, звено учителя, блокировка, сброс PIN + справочник классов.
+ * 1) «План таблицей» (для admin и org_admin):
+ *    - Конструктор «Школьных мероприятий» (admin и org_admin) с охватом и ответственным.
+ *    - Конструктор «Проектной работы» (только admin): краткосрочная (1 день) и долгосрочная (генератор дат по дням недели + ручные даты).
+ * 2) «Сотрудники и доступы» (только admin): 4 роли, звено учителя, справочник классов.
  */
 
 import { apiRequest, getLocalCache, setLocalCache } from './api.js';
 import {
-  DIRECTIONS,
+  CATEGORIES,
+  normalizeCategory,
+  getCategoryLabel,
+  getScopeLabel,
+  findBlockingSchoolEvent,
+  generateDatesByWeekdays,
   escapeHtml,
   formatDateRu,
   getRoleLabel,
@@ -45,7 +52,10 @@ let adminState = {
   users: [],
   events: [],
   classes: [],
-  activeRole: 'admin'
+  activeRole: 'admin',
+  constructorMode: 'school', // 'school' | 'project'
+  projectType: 'short', // 'short' | 'long'
+  prepDates: [] // массив строк YYYY-MM-DD
 };
 
 let bound = false;
@@ -56,23 +66,66 @@ export function initAdminModule(refreshCallback) {
   if (bound) return;
   bound = true;
 
-  // Вкладка «План таблицей» (admin и org_admin)
   const plansTab = document.getElementById('tabTable');
   if (plansTab) {
     plansTab.addEventListener('submit', async (e) => {
-      if (e.target.id === 'singleEventForm') {
+      if (e.target.id === 'schoolEventForm') {
         e.preventDefault();
-        await handleAddSingleEvent(e.target);
+        await handleAddSchoolEvent(e.target);
+      } else if (e.target.id === 'projectEventForm') {
+        e.preventDefault();
+        await handleAddProjectEvent(e.target);
+      }
+    });
+
+    plansTab.addEventListener('change', (e) => {
+      if (e.target.name === 'project_type') {
+        adminState.projectType = e.target.value;
+        renderProjectTypeSection();
+        renderIcons();
+      } else if (e.target.matches('[data-weekday-cb]')) {
+        regenerateProjectDatesFromWeekdays();
       }
     });
 
     plansTab.addEventListener('click', (e) => {
+      const modeBtn = e.target.closest('[data-admin-creator]');
+      if (modeBtn) {
+        adminState.constructorMode = modeBtn.getAttribute('data-admin-creator');
+        renderAdminPlansTab();
+        renderIcons();
+        return;
+      }
+
+      if (e.target.closest('[data-action="add-manual-prep-date"]')) {
+        const input = document.getElementById('manualPrepDateInput');
+        const val = input ? input.value : '';
+        if (val && !adminState.prepDates.includes(val)) {
+          adminState.prepDates.push(val);
+          adminState.prepDates.sort();
+          renderPrepDatesChips();
+          renderIcons();
+        }
+        return;
+      }
+
+      const rmPrep = e.target.closest('[data-action="remove-prep-date"]');
+      if (rmPrep) {
+        const d = rmPrep.getAttribute('data-date');
+        adminState.prepDates = adminState.prepDates.filter((item) => item !== d);
+        renderPrepDatesChips();
+        renderIcons();
+        return;
+      }
+
       if (e.target.closest('[data-action="open-bulk-modal"]')) {
         openModal('bulkEventsModal');
+        return;
       }
       const editBtn = e.target.closest('[data-action="edit-event"]');
       if (editBtn) {
         openEditEventModal(editBtn.getAttribute('data-event-id'));
+        return;
       }
       const delBtn = e.target.closest('[data-action="delete-event"]');
       if (delBtn) {
@@ -81,7 +134,6 @@ export function initAdminModule(refreshCallback) {
     });
   }
 
-  // Вкладка «Сотрудники и доступы» + «Справочник классов» (только admin)
   const usersTab = document.getElementById('tabAdminUsers');
   if (usersTab) {
     usersTab.addEventListener('submit', async (e) => {
@@ -149,14 +201,15 @@ function closeModal(modalId) {
   if (modal) modal.classList.add('hidden');
 }
 
-/**
- * Отрисовывает панели администратора и замдиректора по орг. части.
- */
 export function renderAdminPanels(events, users, classes = [], activeRole = 'admin') {
   adminState.events = Array.isArray(events) ? events : [];
   adminState.users = Array.isArray(users) ? users : [];
   adminState.classes = Array.isArray(classes) ? classes : [];
   adminState.activeRole = activeRole;
+
+  if (activeRole === 'org_admin') {
+    adminState.constructorMode = 'school';
+  }
 
   renderAdminPlansTab();
   if (activeRole === 'admin') {
@@ -166,10 +219,10 @@ export function renderAdminPanels(events, users, classes = [], activeRole = 'adm
   renderIcons();
 }
 
-function getResponsibleOptionsHtml(selectedId = '') {
+function getResponsibleOptionsHtml(selectedId = '', emptyLabel = 'Выберите ответственного...') {
   const activeUsers = adminState.users.filter((u) => u.status === 'Active');
   return [
-    '<option value="">Выберите ответственного...</option>',
+    `<option value="">${escapeHtml(emptyLabel)}</option>`,
     ...activeUsers.map((u) => {
       const sel = u.user_id === selectedId ? 'selected' : '';
       return `<option value="${escapeHtml(u.user_id)}" ${sel}>${escapeHtml(u.full_name)} (${escapeHtml(u.department || 'Общая')})</option>`;
@@ -177,25 +230,21 @@ function getResponsibleOptionsHtml(selectedId = '') {
   ].join('');
 }
 
-function getClassOrStageOptionsHtml(selectedStage = 'Общешкольная') {
-  const fixed = ['Общешкольная', 'Младшая школа', 'Старшая школа'];
-  const classNames = adminState.classes.map((c) => c.name);
-  const allOptions = Array.from(new Set(fixed.concat(classNames)));
-  return allOptions.map((opt) => {
-    const sel = opt === selectedStage ? 'selected' : '';
-    return `<option value="${escapeHtml(opt)}" ${sel}>${escapeHtml(opt)}</option>`;
-  }).join('');
+function getClassOptionsHtml(selectedId = '') {
+  return [
+    '<option value="">Без привязки к классу</option>',
+    ...adminState.classes.map((c) => {
+      const sel = c.class_id === selectedId ? 'selected' : '';
+      return `<option value="${escapeHtml(c.class_id)}" data-name="${escapeHtml(c.name)}" data-stage="${escapeHtml(c.stage)}" ${sel}>${escapeHtml(c.name)} (${escapeHtml(c.stage)})</option>`;
+    })
+  ].join('');
 }
 
 function populateModalUserSelects() {
   const bulkSelect = document.getElementById('bulkResponsibleSelect');
-  if (bulkSelect) {
-    bulkSelect.innerHTML = getResponsibleOptionsHtml();
-  }
+  if (bulkSelect) bulkSelect.innerHTML = getResponsibleOptionsHtml();
   const editSelect = document.getElementById('editEventResponsible');
-  if (editSelect) {
-    editSelect.innerHTML = getResponsibleOptionsHtml();
-  }
+  if (editSelect) editSelect.innerHTML = getResponsibleOptionsHtml();
 }
 
 function renderAdminPlansTab() {
@@ -207,62 +256,35 @@ function renderAdminPlansTab() {
     usersMap[u.user_id] = u;
   });
 
-  const defaultDir = adminState.activeRole === 'org_admin' ? 'Школьные мероприятия' : DIRECTIONS[0];
+  const isAdmin = adminState.activeRole === 'admin';
 
   container.innerHTML = `
     <div class="admin-stack">
       <div class="card">
         <div class="section-header">
           <div>
-            <h2 class="section-title">Добавить мероприятие</h2>
-            <p class="section-subtitle">Создание новой задачи в едином плане школы</p>
+            <h2 class="section-title">Конструктор мероприятий и проектов</h2>
+            <p class="section-subtitle">${isAdmin ? 'Школьные мероприятия (приоритет и блокировка дат) и проектные работы' : 'Создание и управление общешкольными мероприятиями'}</p>
           </div>
-          <button type="button" class="btn btn-secondary" data-action="open-bulk-modal">
-            <i data-lucide="list-plus"></i>
-            <span>Массовое добавление списком</span>
-          </button>
-        </div>
-
-        <form id="singleEventForm">
-          <div class="form-grid-3">
-            <div class="form-group">
-              <label for="evCategory">Направление</label>
-              <select id="evCategory" name="category" class="select" required>
-                ${DIRECTIONS.map((d) => `<option value="${escapeHtml(d)}" ${d === defaultDir ? 'selected' : ''}>${escapeHtml(d)}</option>`).join('')}
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="evDepartment">Кафедра / Отдел</label>
-              <input id="evDepartment" name="department" type="text" class="input" placeholder="Например: Филология" required />
-            </div>
-            <div class="form-group">
-              <label for="evResponsible">Ответственный</label>
-              <select id="evResponsible" name="responsible_id" class="select" required>
-                ${getResponsibleOptionsHtml()}
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="evTitle">Тема / Название мероприятия</label>
-              <input id="evTitle" name="short_title" type="text" class="input" placeholder="Открытый урок или мероприятие" required />
-            </div>
-            <div class="form-group">
-              <label for="evDate">Срок (Дата)</label>
-              <input id="evDate" name="date" type="date" class="input" required />
-            </div>
-            <div class="form-group">
-              <label for="evStage">Класс / Звено</label>
-              <select id="evStage" name="stage" class="select">
-                ${getClassOrStageOptionsHtml('Общешкольная')}
-              </select>
-            </div>
-          </div>
-          <div class="form-actions">
-            <button type="submit" class="btn btn-primary">
-              <i data-lucide="plus"></i>
-              <span>Добавить в план</span>
+          <div class="row-actions">
+            ${isAdmin ? `
+              <div class="segmented-control">
+                <button type="button" class="seg-btn ${adminState.constructorMode === 'school' ? 'active' : ''}" data-admin-creator="school">
+                  Школьное мероприятие
+                </button>
+                <button type="button" class="seg-btn ${adminState.constructorMode === 'project' ? 'active' : ''}" data-admin-creator="project">
+                  Проектная работа
+                </button>
+              </div>
+            ` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" data-action="open-bulk-modal">
+              <i data-lucide="list-plus"></i>
+              <span>Списком</span>
             </button>
           </div>
-        </form>
+        </div>
+
+        ${adminState.constructorMode === 'project' && isAdmin ? renderProjectConstructorHtml() : renderSchoolConstructorHtml()}
       </div>
 
       <div class="table-wrap">
@@ -270,9 +292,9 @@ function renderAdminPlansTab() {
           <thead>
             <tr>
               <th>Мероприятие</th>
-              <th>Направление / Кафедра</th>
+              <th>Направление / Охват</th>
               <th>Ответственный</th>
-              <th>Срок</th>
+              <th>Дата / Период</th>
               <th>Статус</th>
               <th>Действия</th>
             </tr>
@@ -286,18 +308,29 @@ function renderAdminPlansTab() {
               const resp = usersMap[ev.responsible_id];
               const respName = resp ? resp.full_name : (ev.responsible_id || '—');
               const badge = getStatusBadgeInfo(ev.status, isEventOverdue(ev));
+              const cat = normalizeCategory(ev.category);
+              const subInfo = cat === 'school'
+                ? getScopeLabel(ev.scope || 'all')
+                : (ev.class_name || ev.department || '—');
+              const dateLabel = ev.project_type === 'long' && ev.start_date && ev.end_date
+                ? `${formatDateRu(ev.start_date)} — ${formatDateRu(ev.end_date)}`
+                : formatDateRu(ev.date);
+
               return `
                 <tr>
                   <td class="td-primary">
                     <div class="cell-title">${escapeHtml(ev.short_title)}</div>
-                    <div class="cell-sub">${escapeHtml(ev.event_id)}${ev.stage ? ' • ' + escapeHtml(ev.stage) : ''}</div>
+                    <div class="cell-sub">${escapeHtml(ev.event_id)}${cat === 'project' && ev.project_type === 'long' ? ` • Прогресс ${ev.progress || 0}%` : ''}</div>
                   </td>
-                  <td data-label="Направление / Кафедра">
-                    <div>${escapeHtml(ev.category || '—')}</div>
-                    <div class="cell-sub">${escapeHtml(ev.department || '—')}</div>
+                  <td data-label="Направление / Охват">
+                    <div>${escapeHtml(getCategoryLabel(cat))}</div>
+                    <div class="cell-sub">${escapeHtml(subInfo)}</div>
                   </td>
-                  <td data-label="Ответственный">${escapeHtml(respName)}</td>
-                  <td data-label="Срок">${escapeHtml(formatDateRu(ev.date))}</td>
+                  <td data-label="Ответственный">
+                    <div>${escapeHtml(respName)}</div>
+                    ${ev.assistant_id && usersMap[ev.assistant_id] ? `<div class="cell-sub">Помощник: ${escapeHtml(usersMap[ev.assistant_id].full_name)}</div>` : ''}
+                  </td>
+                  <td data-label="Дата / Период">${escapeHtml(dateLabel)}</td>
                   <td data-label="Статус">
                     <span class="badge ${badge.cls}">${escapeHtml(badge.label)}</span>
                   </td>
@@ -320,6 +353,206 @@ function renderAdminPlansTab() {
       </div>
     </div>
   `;
+
+  if (adminState.constructorMode === 'project' && isAdmin) {
+    renderProjectTypeSection();
+  }
+}
+
+function renderSchoolConstructorHtml() {
+  return `
+    <form id="schoolEventForm">
+      <div class="form-grid-3">
+        <div class="form-group">
+          <label for="schTitle">Название школьного мероприятия</label>
+          <input id="schTitle" name="short_title" type="text" class="input" placeholder="Например: День учителя" required />
+        </div>
+        <div class="form-group">
+          <label for="schScope">Охват звена</label>
+          <select id="schScope" name="scope" class="select" required>
+            <option value="all">Вся школа</option>
+            <option value="junior">Младшая школа</option>
+            <option value="senior">Старшая школа</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="schResponsible">Ответственное лицо</label>
+          <select id="schResponsible" name="responsible_id" class="select" required>
+            ${getResponsibleOptionsHtml()}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="schStartDate">Дата начала</label>
+          <input id="schStartDate" name="start_date" type="date" class="input" required />
+        </div>
+        <div class="form-group">
+          <label for="schEndDate">Дата окончания (для 1 дня — та же)</label>
+          <input id="schEndDate" name="end_date" type="date" class="input" />
+        </div>
+      </div>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">
+          <i data-lucide="plus"></i>
+          <span>Создать школьное мероприятие</span>
+        </button>
+      </div>
+    </form>
+  `;
+}
+
+function renderProjectConstructorHtml() {
+  return `
+    <form id="projectEventForm">
+      <div class="form-grid-3">
+        <div class="form-group">
+          <label for="prjTitle">Название проекта</label>
+          <input id="prjTitle" name="short_title" type="text" class="input" placeholder="Например: Научная выставка" required />
+        </div>
+        <div class="form-group">
+          <label for="prjClass">Класс (опционально)</label>
+          <select id="prjClass" name="class_id" class="select">
+            ${getClassOptionsHtml()}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="prjResponsible">Ответственный учитель</label>
+          <select id="prjResponsible" name="responsible_id" class="select" required>
+            ${getResponsibleOptionsHtml()}
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="prjAssistant">Учитель-помощник (опционально)</label>
+          <select id="prjAssistant" name="assistant_id" class="select">
+            ${getResponsibleOptionsHtml('', 'Без помощника')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Тип проектной работы</label>
+          <div class="weekday-chips">
+            <label class="weekday-chip">
+              <input type="radio" name="project_type" value="short" ${adminState.projectType === 'short' ? 'checked' : ''} />
+              <span>Краткосрочная (1 день)</span>
+            </label>
+            <label class="weekday-chip">
+              <input type="radio" name="project_type" value="long" ${adminState.projectType === 'long' ? 'checked' : ''} />
+              <span>Долгосрочная (период)</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div id="projectTypeDetails"></div>
+
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary">
+          <i data-lucide="plus"></i>
+          <span>Создать проектную работу</span>
+        </button>
+      </div>
+    </form>
+  `;
+}
+
+function renderProjectTypeSection() {
+  const box = document.getElementById('projectTypeDetails');
+  if (!box) return;
+
+  if (adminState.projectType === 'short') {
+    box.innerHTML = `
+      <div class="form-grid" style="margin-top: 8px;">
+        <div class="form-group">
+          <label for="prjShortDate">Дата проведения (1 свободный день)</label>
+          <input id="prjShortDate" name="date" type="date" class="input" required />
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  box.innerHTML = `
+    <div style="margin-top: 10px; padding: 16px; border: 1px solid var(--border-hairline); border-radius: var(--radius-sm); background: var(--bg-subtle);">
+      <div class="form-grid">
+        <div class="form-group">
+          <label for="prjStartDate">Дата начала периода</label>
+          <input id="prjStartDate" name="start_date" type="date" class="input" required />
+        </div>
+        <div class="form-group">
+          <label for="prjEndDate">Дата финальной сдачи</label>
+          <input id="prjEndDate" name="end_date" type="date" class="input" required />
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>Генератор дат подготовки по дням недели</label>
+        <div class="weekday-chips">
+          ${[
+            { day: 1, label: 'Пн' },
+            { day: 2, label: 'Вт' },
+            { day: 3, label: 'Ср' },
+            { day: 4, label: 'Чт' },
+            { day: 5, label: 'Пт' },
+            { day: 6, label: 'Сб' }
+          ].map((w) => `
+            <label class="weekday-chip">
+              <input type="checkbox" data-weekday-cb="${w.day}" value="${w.day}" />
+              <span>${w.label}</span>
+            </label>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="form-group" style="margin-bottom: 0;">
+        <label>Или добавьте конкретную дату подготовки вручную</label>
+        <div class="row-actions">
+          <input id="manualPrepDateInput" type="date" class="input" style="max-width: 220px;" />
+          <button type="button" class="btn btn-secondary btn-sm" data-action="add-manual-prep-date">
+            <i data-lucide="plus"></i>
+            <span>Добавить дату</span>
+          </button>
+        </div>
+        <div id="prepDatesChips" class="prep-dates-list"></div>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('prjStartDate')?.addEventListener('change', regenerateProjectDatesFromWeekdays);
+  document.getElementById('prjEndDate')?.addEventListener('change', regenerateProjectDatesFromWeekdays);
+  renderPrepDatesChips();
+}
+
+function regenerateProjectDatesFromWeekdays() {
+  const start = document.getElementById('prjStartDate')?.value || '';
+  const end = document.getElementById('prjEndDate')?.value || '';
+  const checked = Array.from(document.querySelectorAll('[data-weekday-cb]:checked'))
+    .map((cb) => Number(cb.value));
+
+  if (!start || !end || checked.length === 0) {
+    renderPrepDatesChips();
+    return;
+  }
+
+  adminState.prepDates = generateDatesByWeekdays(start, end, checked);
+  renderPrepDatesChips();
+  renderIcons();
+}
+
+function renderPrepDatesChips() {
+  const container = document.getElementById('prepDatesChips');
+  if (!container) return;
+
+  if (adminState.prepDates.length === 0) {
+    container.innerHTML = '<span class="section-subtitle">Этапы подготовки пока не выбраны.</span>';
+    return;
+  }
+
+  container.innerHTML = adminState.prepDates.map((d) => `
+    <span class="prep-date-chip">
+      <span>${escapeHtml(formatDateRu(d))}</span>
+      <button type="button" data-action="remove-prep-date" data-date="${escapeHtml(d)}" aria-label="Удалить дату">
+        <i data-lucide="x"></i>
+      </button>
+    </span>
+  `).join('');
 }
 
 function renderAdminUsersTab() {
@@ -404,7 +637,7 @@ function renderAdminUsersTab() {
                     <div class="cell-title">${escapeHtml(u.full_name)}</div>
                     <div class="cell-sub">${escapeHtml(u.user_id)}</div>
                   </td>
-                  <td data-label="Логин">${escapeHtml(u.login)}</td>
+                  <td data-label="Логин">${escapeHtml(u.login || '—')}</td>
                   <td data-label="Кафедра / Звено">
                     <div>${escapeHtml(u.department || '—')}</div>
                     <div class="cell-sub">${escapeHtml(u.stage || '—')}</div>
@@ -442,7 +675,6 @@ function renderAdminUsersTab() {
         </table>
       </div>
 
-      <!-- Справочник классов и звеньев (без списка учеников) -->
       <div class="card">
         <div class="section-header">
           <div>
@@ -514,21 +746,79 @@ function renderAdminUsersTab() {
 
 // === Обработчики API ===
 
-async function handleAddSingleEvent(form) {
+async function handleAddSchoolEvent(form) {
   const fd = new FormData(form);
+  const startDate = String(fd.get('start_date') || '').trim();
+  const endDate = String(fd.get('end_date') || startDate).trim();
+
+  try {
+    await apiRequest('addEvent', {
+      category: 'school',
+      short_title: fd.get('short_title'),
+      scope: fd.get('scope'),
+      responsible_id: fd.get('responsible_id'),
+      date: startDate,
+      start_date: startDate,
+      end_date: endDate,
+      stage: getScopeLabel(String(fd.get('scope') || 'all'))
+    });
+    showToast('Школьное мероприятие добавлено.', 'success');
+    form.reset();
+    if (onRefreshAll) await onRefreshAll();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleAddProjectEvent(form) {
+  const fd = new FormData(form);
+  const projectType = adminState.projectType;
+  const classSelect = document.getElementById('prjClass');
+  const selectedOpt = classSelect?.selectedOptions?.[0];
+  const classId = classSelect?.value || '';
+  const className = classId && selectedOpt ? selectedOpt.getAttribute('data-name') : '';
+  const classStage = classId && selectedOpt ? selectedOpt.getAttribute('data-stage') : 'Общешкольная';
+
   const payload = {
-    category: fd.get('category'),
-    department: fd.get('department'),
-    responsible_id: fd.get('responsible_id'),
+    category: 'project',
+    project_type: projectType,
     short_title: fd.get('short_title'),
-    date: fd.get('date'),
-    stage: fd.get('stage')
+    class_id: classId,
+    class_name: className,
+    stage: classStage,
+    responsible_id: fd.get('responsible_id'),
+    assistant_id: fd.get('assistant_id') || ''
   };
+
+  if (projectType === 'short') {
+    const singleDate = String(fd.get('date') || '').trim();
+    const conflict = findBlockingSchoolEvent(adminState.events, singleDate, classStage === 'Общешкольная' ? 'all' : classStage);
+    if (conflict) {
+      showToast(`Дата ${formatDateRu(singleDate)} занята общешкольным мероприятием «${conflict.short_title}».`, 'error');
+      return;
+    }
+    payload.date = singleDate;
+    payload.start_date = singleDate;
+    payload.end_date = singleDate;
+  } else {
+    const startDate = String(fd.get('start_date') || '').trim();
+    const endDate = String(fd.get('end_date') || '').trim();
+    if (!startDate || !endDate || startDate > endDate) {
+      showToast('Проверьте даты начала и финальной сдачи проекта.', 'warn');
+      return;
+    }
+    payload.date = endDate;
+    payload.start_date = startDate;
+    payload.end_date = endDate;
+    payload.prep_dates = adminState.prepDates.slice();
+  }
 
   try {
     await apiRequest('addEvent', payload);
-    showToast('Мероприятие добавлено в план.', 'success');
+    showToast('Проектная работа создана.', 'success');
+    adminState.prepDates = [];
     form.reset();
+    renderProjectTypeSection();
     if (onRefreshAll) await onRefreshAll();
   } catch (err) {
     showToast(err.message, 'error');
@@ -538,17 +828,14 @@ async function handleAddSingleEvent(form) {
 async function handleBulkAddEvents(form) {
   const fd = new FormData(form);
   const rawText = String(fd.get('topics') || '');
-  const lines = rawText
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+  const lines = rawText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
 
   if (lines.length === 0) {
     showToast('Введите хотя бы одну тему (по одной в строке).', 'warn');
     return;
   }
 
-  const category = String(fd.get('category') || '');
+  const category = normalizeCategory(fd.get('category'));
   const department = String(fd.get('department') || '').trim();
   const responsibleId = String(fd.get('responsible_id') || '');
   const date = String(fd.get('date') || '');
@@ -578,7 +865,7 @@ function openEditEventModal(eventId) {
 
   document.getElementById('editEventId').value = ev.event_id;
   document.getElementById('editEventTitle').value = ev.short_title || '';
-  document.getElementById('editEventCategory').value = ev.category || DIRECTIONS[0];
+  document.getElementById('editEventCategory').value = getCategoryLabel(ev.category);
   document.getElementById('editEventDepartment').value = ev.department || '';
   document.getElementById('editEventResponsible').innerHTML = getResponsibleOptionsHtml(ev.responsible_id);
   document.getElementById('editEventDate').value = ev.date || '';
@@ -589,18 +876,16 @@ function openEditEventModal(eventId) {
 
 async function handleUpdateEvent(form) {
   const fd = new FormData(form);
-  const payload = {
-    event_id: fd.get('event_id'),
-    short_title: fd.get('short_title'),
-    category: fd.get('category'),
-    department: fd.get('department'),
-    responsible_id: fd.get('responsible_id'),
-    date: fd.get('date'),
-    status: fd.get('status')
-  };
-
   try {
-    await apiRequest('updateEvent', payload);
+    await apiRequest('updateEvent', {
+      event_id: fd.get('event_id'),
+      short_title: fd.get('short_title'),
+      category: normalizeCategory(fd.get('category')),
+      department: fd.get('department'),
+      responsible_id: fd.get('responsible_id'),
+      date: fd.get('date'),
+      status: fd.get('status')
+    });
     showToast('Мероприятие обновлено.', 'success');
     closeModal('editEventModal');
     if (onRefreshAll) await onRefreshAll();
@@ -611,10 +896,7 @@ async function handleUpdateEvent(form) {
 
 async function handleDeleteEvent(eventId) {
   if (!eventId) return;
-  if (!window.confirm(`Удалить мероприятие ${eventId}? Это действие нельзя отменить.`)) {
-    return;
-  }
-
+  if (!window.confirm(`Удалить мероприятие ${eventId}? Это действие нельзя отменить.`)) return;
   try {
     await apiRequest('deleteEvent', { event_id: eventId });
     showToast(`Мероприятие ${eventId} удалено.`, 'success');
@@ -626,17 +908,15 @@ async function handleDeleteEvent(eventId) {
 
 async function handleAddUser(form) {
   const fd = new FormData(form);
-  const payload = {
-    fullName: fd.get('fullName'),
-    login: fd.get('login'),
-    department: fd.get('department'),
-    stage: fd.get('stage'),
-    role: fd.get('role'),
-    pin: fd.get('pin')
-  };
-
   try {
-    await apiRequest('addUser', payload);
+    await apiRequest('addUser', {
+      fullName: fd.get('fullName'),
+      login: fd.get('login'),
+      department: fd.get('department'),
+      stage: fd.get('stage'),
+      role: fd.get('role'),
+      pin: fd.get('pin')
+    });
     showToast('Сотрудник успешно создан.', 'success');
     form.reset();
     if (onRefreshAll) await onRefreshAll();

@@ -1337,6 +1337,110 @@ button, input, select, textarea {
   height: 15px;
 }
 
+/* Бейджи Этапа 2: Приоритет • Общешкольное, Помощник, Прогресс-бар проекта */
+.badge-priority {
+  background: #111827;
+  color: #FFFFFF;
+}
+.badge-assistant {
+  background: #EDE9FE;
+  color: #5B21B6;
+}
+.project-progress-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+}
+.project-progress-bar {
+  width: 100%;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--status-plan-bg);
+  overflow: hidden;
+}
+.project-progress-fill {
+  height: 100%;
+  background: var(--accent-info);
+  border-radius: var(--radius-full);
+  transition: width 0.25s ease;
+}
+.project-progress-fill.is-done {
+  background: #15803D;
+}
+.project-progress-text {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Чекбоксы дней недели и список дат подготовки в конструкторе проектов */
+.weekday-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.weekday-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 6px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.weekday-chip input {
+  width: 16px;
+  height: 16px;
+}
+.prep-dates-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.prep-date-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-hairline);
+  font-size: 0.85rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.prep-date-chip button {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  color: var(--text-secondary);
+  display: inline-flex;
+}
+.prep-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.prep-step-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  flex-wrap: wrap;
+}
+
 /* Детали мероприятия */
 .detail-list { display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px; }
 .detail-row {
