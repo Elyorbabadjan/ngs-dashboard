@@ -594,11 +594,11 @@
               <option value="Начальные классы">Начальные классы</option>
               <option value="Филология">Филология</option>
               <option value="Иностранные языки">Иностранные языки</option>
-              <option value="Точные науки">Точные науки</option>
+              <option value="Математика">Математика</option>
               <option value="Естественные науки">Естественные науки</option>
-              <option value="Информатика и роботехника">Информатика и роботехника</option>
+              <option value="Информатика">Информатика</option>
               <option value="История и обществознание">История и обществознание</option>
-              <option value="Физическая культура и спорт">Физическая культура и спорт</option>
+              <option value="Физическая культура и эстетика">Физическая культура и эстетика</option>
               <option value="Администрация">Администрация</option>
             </select>
           </div>
@@ -614,6 +614,7 @@
             <label for="editUserRole">Роль</label>
             <select id="editUserRole" name="role" class="select" required>
               <option value="teacher">Учитель</option>
+              <option value="dept_head">Заведующий кафедрой</option>
               <option value="org_admin">Зам. директора по организационной работе</option>
               <option value="director">Директор</option>
             </select>
@@ -695,8 +696,8 @@
       <form id="parallelClassForm">
         <div class="form-grid">
           <div class="form-group">
-            <label for="parallelNumber">Номер параллели (1–11)</label>
-            <input id="parallelNumber" name="grade" type="number" min="1" max="11" class="input" placeholder="Например: 5" required />
+            <label for="parallelNumber">Номер параллели (0–11)</label>
+            <input id="parallelNumber" name="grade" type="number" min="0" max="11" class="input" placeholder="Например: 0 или 5" required />
           </div>
           <div class="form-group">
             <label for="parallelStage">Звено</label>
@@ -803,6 +804,26 @@
           </button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ===== МОДАЛЬНОЕ ОКНО: НАЗНАЧЕНИЕ ЗАВЕДУЮЩИХ КАФЕДРАМИ (АДМИН) ===== -->
+  <div id="deptHeadsModal" class="modal-backdrop modal-sheet hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-dialog-sheet modal-dialog-wide">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">Заведующие кафедрами</h3>
+          <p class="section-subtitle">Выберите заведующего для каждой кафедры — роль обновится автоматически</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="deptHeadsModal" aria-label="Закрыть">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <div id="deptHeadsList" class="dept-heads-list"></div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-primary" data-close-modal="deptHeadsModal">Готово</button>
+      </div>
     </div>
   </div>
 

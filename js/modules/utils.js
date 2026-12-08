@@ -243,6 +243,7 @@ export function getRoleLabel(role) {
     admin: 'Админ',
     director: 'Директор',
     org_admin: 'Зам. директора по организационной работе',
+    dept_head: 'Заведующий кафедрой',
     teacher: 'Учитель',
     monitor: 'Мониторинг',
     monitoring: 'Мониторинг',
@@ -258,6 +259,7 @@ export function getRoleBadgeMeta(role) {
     admin: { label: 'Админ', icon: 'shield-check', cls: 'role-badge-admin' },
     director: { label: 'Директор', icon: 'award', cls: 'role-badge-director' },
     org_admin: { label: 'Зам. директора по организационной работе', icon: 'briefcase', cls: 'role-badge-org' },
+    dept_head: { label: 'Заведующий кафедрой', icon: 'users', cls: 'role-badge-org' },
     teacher: { label: 'Учитель', icon: 'graduation-cap', cls: 'role-badge-teacher' }
   };
   return map[key] || { label: getRoleLabel(key), icon: 'user', cls: 'role-badge-admin' };

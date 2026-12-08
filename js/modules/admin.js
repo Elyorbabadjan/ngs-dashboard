@@ -31,11 +31,11 @@ const FIXED_DEPARTMENTS = [
   'Начальные классы',
   'Филология',
   'Иностранные языки',
-  'Точные науки',
+  'Математика',
   'Естественные науки',
-  'Информатика и роботехника',
+  'Информатика',
   'История и обществознание',
-  'Физическая культура и спорт',
+  'Физическая культура и эстетика',
   'Администрация'
 ];
 
@@ -225,6 +225,11 @@ export function initAdminModule(refreshCallback, subTabCallback = null) {
         return;
       }
 
+      if (e.target.closest('[data-action="open-dept-heads-modal"]')) {
+        openDeptHeadsModal();
+        return;
+      }
+
       if (e.target.closest('[data-action="open-parallel-modal"]')) {
         openModal('parallelClassModal');
         renderIcons();
@@ -270,12 +275,22 @@ export function initAdminModule(refreshCallback, subTabCallback = null) {
     const num = parseInt(e.target.value, 10);
     const stageSelect = document.getElementById('parallelStage');
     if (!stageSelect || isNaN(num)) return;
-    if (num >= 1 && num <= 5) {
+    if (num >= 0 && num <= 5) {
       stageSelect.value = 'Младшая школа';
     } else if (num >= 6 && num <= 11) {
       stageSelect.value = 'Старшая школа';
     }
   });
+
+  const deptHeadsModal = document.getElementById('deptHeadsModal');
+  if (deptHeadsModal) {
+    deptHeadsModal.addEventListener('click', (e) => {
+      if (e.target === deptHeadsModal || e.target.closest('[data-close-modal="deptHeadsModal"]')) {
+        closeModal('deptHeadsModal');
+      }
+    });
+    deptHeadsModal.addEventListener('change', handleDeptHeadSelectChange);
+  }
 
   document.getElementById('editClassDeleteBtn')?.addEventListener('click', async () => {
     const classId = document.getElementById('editClassId')?.value || '';
@@ -742,12 +757,18 @@ function renderUsersSubTabHtml() {
       <div class="section-header">
         <div>
           <h2 class="section-title">Добавить сотрудника</h2>
-          <p class="section-subtitle">4 роли доступа, звено учителя и безопасное хеширование PIN</p>
+          <p class="section-subtitle">Роли доступа, звено учителя и безопасное хеширование PIN</p>
         </div>
-        <button type="button" class="btn btn-secondary btn-sm" data-action="open-dir-excel-import">
-          <i data-lucide="file-spreadsheet"></i>
-          <span>Импорт списка учителей и классов из Excel (.xlsx)</span>
-        </button>
+        <div class="row-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-action="open-dept-heads-modal">
+            <i data-lucide="users"></i>
+            <span>Назначить заведующих кафедр</span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="open-dir-excel-import">
+            <i data-lucide="file-spreadsheet"></i>
+            <span>Импорт списка учителей и классов из Excel (.xlsx)</span>
+          </button>
+        </div>
       </div>
 
       <form id="addUserForm">
@@ -778,6 +799,7 @@ function renderUsersSubTabHtml() {
             <label for="usrRole">Роль</label>
             <select id="usrRole" name="role" class="select" required>
               <option value="teacher">Учитель</option>
+              <option value="dept_head">Заведующий кафедрой</option>
               <option value="org_admin">Зам. директора по организационной работе</option>
               <option value="director">Директор</option>
             </select>
@@ -902,7 +924,7 @@ function resolveStageByClassNameOrGrade(nameOrGrade, fallbackStage = 'Младш
   const m = String(nameOrGrade || '').trim().match(/^(\d+)/);
   if (m) {
     const num = parseInt(m[1], 10);
-    if (num >= 1 && num <= 5) return 'Младшая школа';
+    if (num >= 0 && num <= 5) return 'Младшая школа';
     if (num >= 6 && num <= 11) return 'Старшая школа';
   }
   return fallbackStage || 'Младшая школа';
@@ -1805,12 +1827,13 @@ function handleDownloadDirectoryTemplate() {
   }
 
   const usersSheetRows = [
-    ['ФИО', 'Логин', 'Кафедра', 'Звено (Младшая школа / Старшая школа / Оба звена)', 'Роль (teacher / org_admin / director / admin)', 'PIN-код'],
+    ['ФИО', 'Логин', 'Кафедра', 'Звено (Младшая школа / Старшая школа / Оба звена)', 'Роль (teacher / dept_head / org_admin / director / admin)', 'PIN-код'],
     ['Иванова Мария Петровна', 'm.ivanova', 'Филология', 'Старшая школа', 'teacher', '1234'],
     ['Ахмедова Дилноза Рустамовна', 'd.akhmedova', 'Начальные классы', 'Младшая школа', 'teacher', '5678']
   ];
   const classesSheetRows = [
     ['Название класса', 'Звено (Младшая школа / Старшая школа)'],
+    ['0 «А»', 'Младшая школа'],
     ['1 «А»', 'Младшая школа'],
     ['5 «Б»', 'Младшая школа'],
     ['6 «А»', 'Старшая школа']
@@ -1917,5 +1940,84 @@ async function handleDirectoryUpload() {
     showToast(err.message || 'Ошибка импорта справочников.', 'error');
   } finally {
     if (btn) btn.disabled = false;
+  }
+}
+
+function openDeptHeadsModal() {
+  renderDeptHeadsList();
+  openModal('deptHeadsModal');
+  renderIcons();
+}
+
+function renderDeptHeadsList() {
+  const container = document.getElementById('deptHeadsList');
+  if (!container) return;
+
+  const activeUsers = adminState.users
+    .filter((u) => u.status === 'Active')
+    .sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || ''), 'ru'));
+
+  container.innerHTML = FIXED_DEPARTMENTS.map((dept) => {
+    const currentHead = activeUsers.find(
+      (u) => String(u.department || '').trim().toLowerCase() === dept.toLowerCase()
+        && Array.isArray(u.roles)
+        && u.roles.includes('dept_head')
+    );
+
+    const deptUsers = activeUsers.filter(
+      (u) => String(u.department || '').trim().toLowerCase() === dept.toLowerCase()
+    );
+    const otherUsers = activeUsers.filter(
+      (u) => String(u.department || '').trim().toLowerCase() !== dept.toLowerCase()
+    );
+
+    const buildOption = (u) => {
+      const selected = currentHead && currentHead.user_id === u.user_id ? 'selected' : '';
+      const deptSuffix = u.department && u.department.toLowerCase() !== dept.toLowerCase()
+        ? ` (${u.department})`
+        : '';
+      return `<option value="${escapeHtml(u.user_id)}" ${selected}>${escapeHtml(u.full_name)}${escapeHtml(deptSuffix)}</option>`;
+    };
+
+    return `
+      <div class="dept-head-row">
+        <div class="dept-head-info">
+          <div class="dept-head-name">${escapeHtml(dept)}</div>
+          <div class="dept-head-sub">
+            ${currentHead ? `Текущий зав.: ${escapeHtml(currentHead.full_name)}` : 'Заведующий не назначен'}
+          </div>
+        </div>
+        <select class="select dept-head-select" data-dept="${escapeHtml(dept)}" aria-label="Заведующий кафедрой ${escapeHtml(dept)}">
+          <option value="">— Не назначен —</option>
+          ${deptUsers.length > 0 ? `<optgroup label="Сотрудники кафедры">${deptUsers.map(buildOption).join('')}</optgroup>` : ''}
+          ${otherUsers.length > 0 ? `<optgroup label="Другие сотрудники">${otherUsers.map(buildOption).join('')}</optgroup>` : ''}
+        </select>
+      </div>
+    `;
+  }).join('');
+}
+
+async function handleDeptHeadSelectChange(e) {
+  const select = e.target.closest('.dept-head-select');
+  if (!select) return;
+
+  const department = select.getAttribute('data-dept') || '';
+  const userId = select.value || '';
+  select.disabled = true;
+
+  try {
+    await apiRequest('setDepartmentHead', { department, user_id: userId });
+    showToast(
+      userId
+        ? `Заведующий кафедрой «${department}» назначен.`
+        : `Заведующий кафедрой «${department}» снят.`,
+      'success'
+    );
+    if (onRefreshAll) await onRefreshAll();
+    renderDeptHeadsList();
+  } catch (err) {
+    showToast(err.message || 'Не удалось обновить заведующего кафедрой.', 'error');
+  } finally {
+    select.disabled = false;
   }
 }

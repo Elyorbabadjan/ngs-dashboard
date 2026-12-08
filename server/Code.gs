@@ -21,7 +21,7 @@ const CONFIG = {
   MAX_PHOTO_BYTES: 2 * 1024 * 1024,
   ALLOWED_PHOTO_MIMES: ['image/jpeg', 'image/png', 'image/webp'],
   REPORTS_ROOT_SUBFOLDER: 'NGS_Photo_Reports',
-  ALLOWED_ROLES: ['admin', 'director', 'org_admin', 'teacher', 'monitor', 'monitoring', 'zavuch', 'accountant'],
+  ALLOWED_ROLES: ['admin', 'director', 'org_admin', 'dept_head', 'teacher', 'monitor', 'monitoring', 'zavuch', 'accountant'],
   PRIVILEGED_ROLES: ['admin', 'director', 'org_admin', 'monitor', 'monitoring', 'zavuch', 'accountant'],
   ALLOWED_USER_STATUSES: ['Active', 'Blocked', 'Archived'],
   ALLOWED_CLASS_STAGES: ['Младшая школа', 'Старшая школа']
@@ -155,6 +155,8 @@ function doPost(e) {
         return jsonResponse(handleDeleteUser(payload));
       case 'resetUserPin':
         return jsonResponse(handleResetUserPin(payload));
+      case 'setDepartmentHead':
+        return jsonResponse(handleSetDepartmentHead(payload));
       case 'getEvents':
         return jsonResponse(handleGetEvents(payload));
       case 'addEvent':
@@ -362,23 +364,22 @@ function handleGetBootstrapData(payload) {
   const userRoles = parseRoles(user.Roles);
   const ss = getCoreSpreadsheet();
 
-  // Мероприятия: с учётом ролей, звена (Scope), напарника (Assistant_ID) и завершённых проектов
-  const eventsSheet = ensureSingleSheet(ss, SHEETS.EVENTS_PLAN);
-  const allEventRecords = getAllRecords(eventsSheet).map(formatEventRecord);
-  const filteredEvents = filterVisibleEventsForUser(allEventRecords, user, userRoles);
-  const visibleEvents = attachPhotoReportsToEvents(ss, filteredEvents);
-
   // Список сотрудников: админам/руководителям с login, учителям — публичный справочник для выбора напарника
   const canViewLogins = userRoles.some(function (r) {
     return ['admin', 'director', 'org_admin', 'monitor', 'monitoring'].indexOf(r) !== -1;
   });
 
   const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
-  const visibleUsers = getAllRecords(usersSheet).map(function (u) {
+  const allUsersRaw = getAllRecords(usersSheet);
+  const userDeptsById = {};
+  const visibleUsers = allUsersRaw.map(function (u) {
+    const uid = String(u.User_ID || '');
+    const dept = String(u.Department || '');
+    userDeptsById[uid] = dept;
     const item = {
-      user_id: String(u.User_ID || ''),
+      user_id: uid,
       full_name: String(u.Full_Name || ''),
-      department: String(u.Department || ''),
+      department: dept,
       stage: String(u.Stage || ''),
       roles: parseRoles(u.Roles),
       status: String(u.Status || '')
@@ -388,6 +389,12 @@ function handleGetBootstrapData(payload) {
     }
     return item;
   });
+
+  // Мероприятия: с учётом ролей, кафедры заведующего, звена (Scope), напарника (Assistant_ID) и завершённых проектов
+  const eventsSheet = ensureSingleSheet(ss, SHEETS.EVENTS_PLAN);
+  const allEventRecords = getAllRecords(eventsSheet).map(formatEventRecord);
+  const filteredEvents = filterVisibleEventsForUser(allEventRecords, user, userRoles, userDeptsById);
+  const visibleEvents = attachPhotoReportsToEvents(ss, filteredEvents);
 
   // Справочник классов (без списка учеников)
   const classesSheet = ensureSingleSheet(ss, SHEETS.CLASSES);
@@ -1029,16 +1036,24 @@ function handleResetUserPin(payload) {
  * @returns {Object}
  */
 function handleGetEvents(payload) {
-  const allowedRoles = ['admin', 'director', 'org_admin', 'monitor', 'monitoring', 'teacher'];
+  const allowedRoles = ['admin', 'director', 'org_admin', 'dept_head', 'monitor', 'monitoring', 'teacher'];
   const auth = requireAuthorizedUser(payload, allowedRoles, 'getEvents');
   if (!auth.ok) {
     return auth;
   }
 
   const ss = getCoreSpreadsheet();
+  const userDeptsById = {};
+  if (auth.roles.indexOf('dept_head') !== -1) {
+    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+    getAllRecords(usersSheet).forEach(function (u) {
+      userDeptsById[String(u.User_ID || '')] = String(u.Department || '');
+    });
+  }
+
   const eventsSheet = ensureSingleSheet(ss, SHEETS.EVENTS_PLAN);
   const allEvents = getAllRecords(eventsSheet).map(formatEventRecord);
-  const visible = filterVisibleEventsForUser(allEvents, auth.user, auth.roles);
+  const visible = filterVisibleEventsForUser(allEvents, auth.user, auth.roles, userDeptsById);
 
   const events = attachPhotoReportsToEvents(ss, visible);
   return { ok: true, code: 200, data: { events: events } };
@@ -1046,13 +1061,13 @@ function handleGetEvents(payload) {
 
 /**
  * Создаёт одно мероприятие в листе Events_Plan с ID формата EVT-XXXX.
- * Учитывает права по категориям (school -> admin/org_admin, project -> admin, class -> teacher/admin/org_admin)
+ * Учитывает права по категориям (school -> admin/org_admin, project -> admin, class -> teacher/dept_head/admin/org_admin)
  * и жёсткую блокировку дат общешкольными мероприятиями.
  * @param {Object} payload
  * @returns {Object}
  */
 function handleAddEvent(payload) {
-  const auth = requireAuthorizedUser(payload, ['admin', 'org_admin', 'teacher'], 'addEvent');
+  const auth = requireAuthorizedUser(payload, ['admin', 'org_admin', 'dept_head', 'teacher'], 'addEvent');
   if (!auth.ok) {
     return auth;
   }
@@ -3320,7 +3335,7 @@ function normalizeScope(scopeOrStage) {
   return 'all';
 }
 
-function filterVisibleEventsForUser(events, user, userRoles) {
+function filterVisibleEventsForUser(events, user, userRoles, userDeptsById) {
   const canViewAll = userRoles.some(function (r) {
     return ['admin', 'director', 'org_admin', 'monitor', 'monitoring'].indexOf(r) !== -1;
   });
@@ -3330,10 +3345,21 @@ function filterVisibleEventsForUser(events, user, userRoles) {
 
   const userId = String(user.User_ID || '').trim();
   const userScope = normalizeScope(user.Stage);
+  const isDeptHead = userRoles.indexOf('dept_head') !== -1;
+  const myDept = String(user.Department || '').trim().toLowerCase();
+  const deptsMap = userDeptsById || {};
 
   return events.filter(function (ev) {
     if (String(ev.responsible_id || '').trim() === userId) return true;
     if (String(ev.assistant_id || '').trim() === userId) return true;
+
+    if (isDeptHead && myDept) {
+      const evDept = String(ev.department || '').trim().toLowerCase();
+      const respDept = String(deptsMap[String(ev.responsible_id || '').trim()] || '').trim().toLowerCase();
+      if (evDept === myDept || respDept === myDept) {
+        return true;
+      }
+    }
 
     if (ev.category === 'school') {
       const evScope = normalizeScope(ev.scope || 'all');
@@ -3388,4 +3414,83 @@ function findBlockingSchoolEvent(allEvents, targetDate, targetScope) {
     }
   }
   return null;
+}
+
+/**
+ * Назначает или снимает заведующего кафедрой (только admin).
+ * Автоматически обновляет роль выбранного сотрудника на dept_head и снимает dept_head у прежнего.
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleSetDepartmentHead(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'setDepartmentHead');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const department = String(payload.department || '').trim();
+  const userId = String(payload.user_id || '').trim();
+  if (!department) {
+    return { ok: false, code: 400, error: 'Укажите название кафедры.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+  try {
+    const ss = getCoreSpreadsheet();
+    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+    const values = usersSheet.getDataRange().getValues();
+    if (values.length <= 1) {
+      return { ok: false, code: 404, error: 'Список сотрудников пуст.' };
+    }
+
+    const headers = values[0];
+    const idIdx = headers.indexOf('User_ID');
+    const deptIdx = headers.indexOf('Department');
+    const rolesIdx = headers.indexOf('Roles');
+    const nameIdx = headers.indexOf('Full_Name');
+
+    const deptLow = department.toLowerCase();
+    let assignedName = '';
+
+    for (let i = 1; i < values.length; i += 1) {
+      const rowId = String(values[i][idIdx] || '').trim();
+      const rowDept = String(values[i][deptIdx] || '').trim();
+      const rowRoles = parseRoles(values[i][rolesIdx]);
+
+      if (rowDept.toLowerCase() === deptLow && rowRoles.indexOf('dept_head') !== -1 && rowId !== userId) {
+        const nextRoles = rowRoles.filter(function (r) { return r !== 'dept_head'; });
+        if (nextRoles.length === 0) nextRoles.push('teacher');
+        usersSheet.getRange(i + 1, rolesIdx + 1).setValue(sanitizeForSheet(nextRoles.join(',')));
+      }
+
+      if (userId && rowId === userId) {
+        assignedName = String(values[i][nameIdx] || '').trim();
+        const keptRoles = rowRoles.filter(function (r) { return r !== 'teacher' && r !== 'dept_head'; });
+        keptRoles.unshift('dept_head');
+        usersSheet.getRange(i + 1, rolesIdx + 1).setValue(sanitizeForSheet(keptRoles.join(',')));
+        if (rowDept.toLowerCase() !== deptLow) {
+          usersSheet.getRange(i + 1, deptIdx + 1).setValue(sanitizeForSheet(department));
+        }
+      }
+    }
+
+    if (userId && !assignedName) {
+      return { ok: false, code: 404, error: 'Выбранный сотрудник не найден.' };
+    }
+
+    writeAuditLog(
+      ss,
+      String(auth.user.User_ID),
+      'admin',
+      'DEPT_HEAD_SET',
+      userId
+        ? ('Назначен зав. кафедрой «' + department + '»: ' + assignedName + ' (' + userId + ')')
+        : ('Снят зав. кафедрой «' + department + '»')
+    );
+
+    return { ok: true, code: 200, data: { department: department, user_id: userId } };
+  } finally {
+    lock.releaseLock();
+  }
 }

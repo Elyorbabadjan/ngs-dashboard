@@ -552,7 +552,25 @@ function renderSidebarDepartments() {
     `;
   }).join('');
 
-  container.innerHTML = allBtnHtml + deptBtnsHtml;
+  const activeHead = activeDept
+    ? appState.users.find(
+      (u) => u.status === 'Active'
+        && String(u.department || '').trim().toLowerCase() === activeDept.toLowerCase()
+        && Array.isArray(u.roles)
+        && u.roles.includes('dept_head')
+    )
+    : null;
+
+  const headBadgeHtml = activeDept
+    ? `
+      <div class="sidebar-dept-head-badge">
+        <span class="sidebar-dept-head-label">Зав. кафедрой</span>
+        <span class="sidebar-dept-head-name">${activeHead ? escapeHtml(activeHead.full_name) : 'Не назначен'}</span>
+      </div>
+    `
+    : '';
+
+  container.innerHTML = allBtnHtml + deptBtnsHtml + headBadgeHtml;
 }
 
 async function refreshWorkspaceData(notify = false, silent = false) {

@@ -1060,6 +1060,9 @@ function getHolidayByDate(iso) {
 }
 
 function renderCellHoverAction(iso, isSunday, holiday) {
+  if (isSunday) {
+    return '';
+  }
   if (state.activeRole === 'admin') {
     const titleText = holiday ? 'Снять выходной' : 'Назначить выходной';
     return `
