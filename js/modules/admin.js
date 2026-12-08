@@ -4,7 +4,7 @@
  * 2) «Сотрудники и доступ»: список, добавление, блокировка Active/Blocked, сброс PIN.
  */
 
-import { apiRequest } from './api.js';
+import { apiRequest, getLocalCache, setLocalCache } from './api.js';
 import {
   escapeHtml,
   formatDateRu,
@@ -25,27 +25,18 @@ const USERS_CACHE_PREFIX = 'ngs_cache_users_';
  */
 export function getCachedUsers(userId) {
   if (!userId) return null;
-  try {
-    const raw = sessionStorage.getItem(USERS_CACHE_PREFIX + userId);
-    const parsed = raw ? JSON.parse(raw) : null;
-    return Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
+  const parsed = getLocalCache(USERS_CACHE_PREFIX + userId);
+  return Array.isArray(parsed) ? parsed : null;
 }
 
 /**
- * Сохраняет список сотрудников в sessionStorage с привязкой к user_id.
+ * Сохраняет список сотрудников в localStorage с привязкой к user_id.
  * @param {string} userId
  * @param {Array<Object>} users
  */
 export function saveCachedUsers(userId, users) {
   if (!userId || !Array.isArray(users)) return;
-  try {
-    sessionStorage.setItem(USERS_CACHE_PREFIX + userId, JSON.stringify(users));
-  } catch {
-    // Игнорируем переполнение квоты sessionStorage
-  }
+  setLocalCache(USERS_CACHE_PREFIX + userId, users);
 }
 
 let adminState = {

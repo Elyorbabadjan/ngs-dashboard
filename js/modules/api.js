@@ -8,6 +8,49 @@ export const API_URL = 'https://script.google.com/macros/s/AKfycbw24tLDdOxd_r5PC
 
 const STORAGE_TOKEN_KEY = 'ngs_session_token';
 
+/**
+ * Читает SWR-кэш данных из localStorage (для мгновенной отрисовки за 0 мс).
+ * Токен сессии в localStorage не хранится.
+ * @param {string} key
+ * @returns {*|null}
+ */
+export function getLocalCache(key) {
+  if (!key) return null;
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Сохраняет SWR-кэш данных в localStorage.
+ * @param {string} key
+ * @param {*} data
+ */
+export function setLocalCache(key, data) {
+  if (!key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify(data));
+  } catch {
+    // Игнорируем переполнение квоты localStorage
+  }
+}
+
+/**
+ * Удаляет запись SWR-кэша из localStorage.
+ * @param {string} key
+ */
+export function removeLocalCache(key) {
+  if (!key) return;
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Игнорируем ошибку доступа
+  }
+}
+
 let activeRequestsCount = 0;
 let unauthorizedHandler = null;
 

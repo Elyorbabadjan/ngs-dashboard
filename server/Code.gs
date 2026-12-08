@@ -28,6 +28,7 @@ const CONFIG = {
 const PROP_KEYS = {
   SPREADSHEET_ID: 'SPREADSHEET_ID',
   ROOT_DRIVE_FOLDER_ID: 'ROOT_DRIVE_FOLDER_ID',
+  REPORTS_FOLDER_ID: 'REPORTS_FOLDER_ID',
   SALT: 'SALT'
 };
 
@@ -1181,8 +1182,8 @@ function handleUploadPhotoReport(payload) {
     }
 
     // Создаём иерархию папок: Отчёты_NGS_2026_2027 / Кафедра / ФИО_Учителя / ГГГГ-ММ-ДД_EventID
-    const rootFolder = DriveApp.getFolderById(rootFolderId);
-    const reportsRoot = getOrCreateSubfolder(rootFolder, CONFIG.REPORTS_ROOT_SUBFOLDER);
+    // ID корневой папки отчётов кэшируется в PropertiesService, подпапки — в CacheService
+    const reportsRoot = getOrCreateReportsRootFolder(rootFolderId);
     const deptName = sanitizeFolderName(String(ev.Department || auth.user.Department || 'Общая'));
     const deptFolder = getOrCreateSubfolder(reportsRoot, deptName);
     const teacherName = sanitizeFolderName(String(auth.user.Full_Name || currentUserId));
@@ -1270,17 +1271,56 @@ function getRootDriveFolderId() {
 }
 
 /**
- * Возвращает существующую подпапку по имени или создаёт новую.
+ * Возвращает папку Отчёты_NGS_2026_2027, кэшируя её ID в PropertiesService
+ * для исключения лишних вызовов getFoldersByName при каждой загрузке фото.
+ * @param {string} rootFolderId
+ * @returns {GoogleAppsScript.Drive.Folder}
+ */
+function getOrCreateReportsRootFolder(rootFolderId) {
+  const props = PropertiesService.getScriptProperties();
+  const cachedId = props.getProperty(PROP_KEYS.REPORTS_FOLDER_ID);
+  if (cachedId) {
+    try {
+      const existing = DriveApp.getFolderById(cachedId);
+      if (!existing.isTrashed()) {
+        return existing;
+      }
+    } catch (e) {
+      // Папка недоступна или удалена — пересоздадим ниже
+    }
+  }
+
+  const rootFolder = DriveApp.getFolderById(rootFolderId);
+  const reportsRoot = getOrCreateSubfolder(rootFolder, CONFIG.REPORTS_ROOT_SUBFOLDER);
+  props.setProperty(PROP_KEYS.REPORTS_FOLDER_ID, reportsRoot.getId());
+  return reportsRoot;
+}
+
+/**
+ * Возвращает существующую подпапку по имени или создаёт новую (с кэшем в ScriptCache).
  * @param {GoogleAppsScript.Drive.Folder} parentFolder
  * @param {string} name
  * @returns {GoogleAppsScript.Drive.Folder}
  */
 function getOrCreateSubfolder(parentFolder, name) {
-  const folders = parentFolder.getFoldersByName(name);
-  if (folders.hasNext()) {
-    return folders.next();
+  const cache = CacheService.getScriptCache();
+  const cacheKey = 'drv_' + Utilities.base64EncodeWebSafe(parentFolder.getId() + ':' + name).slice(0, 64);
+  const cachedId = cache.get(cacheKey);
+  if (cachedId) {
+    try {
+      const cachedFolder = DriveApp.getFolderById(cachedId);
+      if (!cachedFolder.isTrashed()) {
+        return cachedFolder;
+      }
+    } catch (e) {
+      // Игнорируем устаревший кэш
+    }
   }
-  return parentFolder.createFolder(name);
+
+  const folders = parentFolder.getFoldersByName(name);
+  const folder = folders.hasNext() ? folders.next() : parentFolder.createFolder(name);
+  cache.put(cacheKey, folder.getId(), 21600);
+  return folder;
 }
 
 /**

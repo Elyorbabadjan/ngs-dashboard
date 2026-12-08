@@ -4,7 +4,7 @@
  * Реализует автоматический выход через 30 минут бездействия.
  */
 
-import { apiRequest } from './api.js';
+import { apiRequest, removeLocalCache } from './api.js';
 import { showToast } from './utils.js';
 
 const TOKEN_KEY = 'ngs_session_token';
@@ -52,6 +52,8 @@ export function saveSession(token, user) {
 export function clearSession() {
   const storedUser = getStoredUser();
   if (storedUser && storedUser.user_id) {
+    removeLocalCache(`ngs_cache_events_${storedUser.user_id}`);
+    removeLocalCache(`ngs_cache_users_${storedUser.user_id}`);
     sessionStorage.removeItem(`ngs_cache_events_${storedUser.user_id}`);
     sessionStorage.removeItem(`ngs_cache_users_${storedUser.user_id}`);
   }

@@ -161,14 +161,14 @@ export function getRoleLabel(role) {
 }
 
 /**
- * Сжимает изображение через HTML5 <canvas> и конвертирует в JPEG (max 1600px, quality 0.8).
- * Решает проблему HEIC/крупных фото с мобильных камер.
+ * Сжимает изображение через HTML5 <canvas> и конвертирует в JPEG (max 900px, quality 0.65).
+ * Итоговый размер файла ~60-90 КБ вместо 5-8 МБ с камеры телефона.
  * @param {File} file
- * @param {number} [maxSide=1600]
- * @param {number} [quality=0.8]
+ * @param {number} [maxSide=900]
+ * @param {number} [quality=0.65]
  * @returns {Promise<{base64: string, mimeType: string, sizeKb: number, dataUrl: string}>}
  */
-export function compressImageToJpeg(file, maxSide = 1600, quality = 0.8) {
+export function compressImageToJpeg(file, maxSide = 900, quality = 0.65) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Не удалось прочитать файл изображения.'));
@@ -210,4 +210,15 @@ export function compressImageToJpeg(file, maxSide = 1600, quality = 0.8) {
     };
     reader.readAsDataURL(file);
   });
+}
+
+/**
+ * Параллельно сжимает массив изображений через Promise.all.
+ * @param {Array<File>} files
+ * @param {number} [maxSide=900]
+ * @param {number} [quality=0.65]
+ * @returns {Promise<Array<{base64: string, mimeType: string, sizeKb: number, dataUrl: string}>>}
+ */
+export function compressImagesParallel(files, maxSide = 900, quality = 0.65) {
+  return Promise.all(files.map((file) => compressImageToJpeg(file, maxSide, quality)));
 }

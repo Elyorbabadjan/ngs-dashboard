@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>NEW GENERATION SCHOOL — Мониторинг и планы</title>
+  <title>NEW GENERATION SCHOOL — Единая школьная платформа</title>
 
   <!-- PWA и мобильная готовность -->
   <link rel="manifest" href="manifest.json" />
@@ -11,8 +11,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="NGS Portal" />
-  <link rel="apple-touch-icon" href="assets/icon-square.svg" />
-  <link rel="icon" type="image/svg+xml" href="assets/icon-square.svg" />
+  <link rel="apple-touch-icon" href="assets/logo.png" />
+  <link rel="icon" type="image/png" href="assets/logo.png" />
 
   <!-- Шрифт Inter и стили -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -29,6 +29,12 @@
     <div class="global-loader-bar"></div>
   </div>
 
+  <!-- Индикатор фоновой отправки фотоотчёта (Optimistic UI) -->
+  <div id="bgUploadIndicator" class="bg-upload-indicator hidden" aria-live="polite">
+    <span class="spinner spinner-dark"></span>
+    <span id="bgUploadText">Отправка фотоотчёта...</span>
+  </div>
+
   <!-- Контейнер всплывающих уведомлений -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
@@ -36,10 +42,16 @@
   <section id="loginScreen" class="login-screen">
     <div class="login-card">
       <div class="login-brand">
-        <button type="button" class="brand-refresh-btn" data-action="reload-app" title="Обновить приложение" aria-label="Обновить приложение">
-          <img src="assets/icon.svg" alt="NGS" class="login-logo" />
+        <button type="button" class="brand-refresh-btn brand-lockup-btn" data-action="reload-app" title="Обновить приложение" aria-label="Обновить приложение">
+          <div class="brand-lockup">
+            <img src="assets/logo.png" alt="NGS" class="brand-logo-img brand-logo-login" />
+            <div class="brand-lockup-divider">
+              <span>NEW GENERATION</span>
+              <span>SCHOOL</span>
+            </div>
+          </div>
         </button>
-        <p class="login-subtitle">NEW GENERATION SCHOOL • Платформа мониторинга</p>
+        <p class="brand-caption">Единая школьная платформа</p>
       </div>
 
       <div id="loginError" class="form-error hidden" role="alert">
@@ -72,13 +84,13 @@
     </div>
 
     <!-- Подсказка установки PWA на экран «Домой» -->
-    <div id="pwaBanner" class="pwa-banner pwa-banner-login hidden">
+    <div id="pwaBanner" class="pwa-banner hidden">
       <div class="pwa-banner-content">
         <i data-lucide="smartphone"></i>
         <div>
           <div class="pwa-banner-title">Установите NGS Portal на экран «Домой»</div>
           <div id="pwaBannerText"></div>
-          <button id="pwaInstallBtn" type="button" class="btn btn-primary btn-sm hidden" style="margin-top: 8px;">
+          <button id="pwaInstallBtn" type="button" class="btn btn-primary btn-sm hidden" style="margin-top: 10px;">
             <i data-lucide="download"></i>
             <span>Установить</span>
           </button>
@@ -95,13 +107,19 @@
     <!-- Мобильная верхняя шапка (< 900px) -->
     <header class="mobile-header">
       <button type="button" class="brand-refresh-btn mobile-brand-btn" data-action="reload-app" title="Обновить приложение" aria-label="Обновить приложение">
-        <img src="assets/icon.svg" alt="NGS" class="mobile-brand-logo" />
+        <div class="brand-lockup brand-lockup-compact">
+          <img src="assets/logo.png" alt="NGS" class="brand-logo-img brand-logo-mobile" />
+          <div class="brand-lockup-divider">
+            <span>NEW GENERATION</span>
+            <span>SCHOOL</span>
+          </div>
+        </div>
       </button>
       <div class="mobile-header-actions">
-        <button id="mobileRefreshBtn" type="button" class="btn btn-secondary btn-sm" data-action="refresh-data" aria-label="Обновить данные">
+        <button id="mobileRefreshBtn" type="button" class="btn btn-secondary btn-icon" data-action="refresh-data" aria-label="Обновить данные">
           <i data-lucide="refresh-cw"></i>
         </button>
-        <button id="mobileLogoutBtn" type="button" class="btn btn-ghost btn-sm" data-action="logout-user" aria-label="Выйти">
+        <button id="mobileLogoutBtn" type="button" class="btn btn-ghost btn-icon" data-action="logout-user" aria-label="Выйти">
           <i data-lucide="log-out"></i>
         </button>
       </div>
@@ -110,15 +128,21 @@
     <!-- Левый фиксированный сайдбар (>= 900px) -->
     <aside class="app-sidebar" aria-label="Боковая навигация">
       <div class="sidebar-top">
-        <button type="button" id="brandRefreshBtn" class="brand-block brand-refresh-btn" data-action="reload-app" title="Обновить приложение" aria-label="Обновить приложение">
-          <img src="assets/icon.svg" alt="NGS" class="sidebar-logo" />
-          <span class="sidebar-brand-caption">New Generation School</span>
+        <button type="button" id="brandRefreshBtn" class="brand-refresh-btn brand-lockup-btn" data-action="reload-app" title="Обновить приложение" aria-label="Обновить приложение">
+          <div class="brand-lockup brand-lockup-compact">
+            <img src="assets/logo.png" alt="NGS" class="brand-logo-img brand-logo-sidebar" />
+            <div class="brand-lockup-divider">
+              <span>NEW GENERATION</span>
+              <span>SCHOOL</span>
+            </div>
+          </div>
         </button>
+        <p class="brand-caption sidebar-caption">Единая школьная платформа</p>
 
         <div class="sidebar-search">
           <div class="input-icon-wrap">
             <i data-lucide="search"></i>
-            <input id="sidebarSearchInput" type="search" class="input input-sm" placeholder="Быстрый поиск..." />
+            <input id="sidebarSearchInput" type="search" class="input" placeholder="Быстрый поиск..." />
           </div>
         </div>
       </div>
@@ -162,7 +186,7 @@
               <select id="roleSwitcher" class="select select-xs hidden"></select>
             </div>
           </div>
-          <button id="logoutBtn" type="button" class="btn btn-ghost btn-sm" data-action="logout-user" title="Выйти">
+          <button id="logoutBtn" type="button" class="btn btn-ghost btn-icon" data-action="logout-user" title="Выйти">
             <i data-lucide="log-out"></i>
           </button>
         </div>
@@ -201,23 +225,29 @@
     </nav>
   </div>
 
-  <!-- ===== МОДАЛЬНОЕ ОКНО: ЗАГРУЗКА ФОТООТЧЁТА (УЧИТЕЛЬ) ===== -->
-  <div id="photoUploadModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-dialog">
+  <!-- ===== МОДАЛЬНОЕ ОКНО: ЗАГРУЗКА ФОТООТЧЁТА (Bottom Sheet на мобильных) ===== -->
+  <div id="photoUploadModal" class="modal-backdrop modal-sheet hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-dialog-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
       <div class="modal-header">
         <div>
           <h3 class="modal-title">Загрузка фотоотчёта</h3>
           <p id="photoUploadEventTitle" class="section-subtitle"></p>
         </div>
-        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="photoUploadModal">
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="photoUploadModal" aria-label="Закрыть">
           <i data-lucide="x"></i>
         </button>
       </div>
       <form id="photoUploadForm">
         <div class="form-group">
-          <label for="photoFileInput">Фотографии (камера или галерея, до 10 шт.)</label>
-          <input id="photoFileInput" type="file" accept="image/*" multiple class="input" required />
-          <p id="photoPreviewInfo" class="section-subtitle" style="margin-top: 6px;"></p>
+          <label for="photoFileInput" class="photo-dropzone">
+            <i data-lucide="camera"></i>
+            <span class="photo-dropzone-title">Выбрать фото с камеры или из галереи</span>
+            <span class="photo-dropzone-sub">До 10 снимков • автоматическое быстрое сжатие</span>
+            <input id="photoFileInput" type="file" accept="image/*" multiple class="sr-only-input" />
+          </label>
+          <p id="photoPreviewInfo" class="section-subtitle" style="margin-top: 8px;"></p>
+          <div id="photoPreviewGrid" class="photo-preview-grid"></div>
         </div>
         <div class="form-group">
           <label for="photoTeacherNote">Комментарий к отчёту (необязательно)</label>
@@ -227,7 +257,7 @@
           <button type="button" class="btn btn-secondary" data-close-modal="photoUploadModal">Отмена</button>
           <button id="photoSubmitBtn" type="submit" class="btn btn-primary">
             <i data-lucide="upload"></i>
-            <span>Отправить фотоотчёт</span>
+            <span>Отправить отчёт</span>
           </button>
         </div>
       </form>
@@ -239,7 +269,7 @@
     <div class="modal-dialog">
       <div class="modal-header">
         <h3 class="modal-title">Массовое добавление списком</h3>
-        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="bulkEventsModal">
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="bulkEventsModal">
           <i data-lucide="x"></i>
         </button>
       </div>
@@ -286,7 +316,7 @@
     <div class="modal-dialog">
       <div class="modal-header">
         <h3 class="modal-title">Редактирование мероприятия</h3>
-        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="editEventModal">
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="editEventModal">
           <i data-lucide="x"></i>
         </button>
       </div>
@@ -348,7 +378,7 @@
           <h3 class="modal-title">Сброс PIN-кода</h3>
           <p id="resetPinUserName" class="section-subtitle"></p>
         </div>
-        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="resetPinModal">
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="resetPinModal">
           <i data-lucide="x"></i>
         </button>
       </div>
@@ -369,15 +399,16 @@
     </div>
   </div>
 
-  <!-- ===== МОДАЛЬНОЕ ОКНО: ДЕТАЛИ МЕРОПРИЯТИЯ ===== -->
-  <div id="eventDetailsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
-    <div class="modal-dialog">
+  <!-- ===== МОДАЛЬНОЕ ОКНО: ДЕТАЛИ МЕРОПРИЯТИЯ (Bottom Sheet на мобильных) ===== -->
+  <div id="eventDetailsModal" class="modal-backdrop modal-sheet hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-dialog-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
       <div class="modal-header">
         <div>
           <h3 id="detailEventTitle" class="modal-title"></h3>
           <p id="detailEventId" class="section-subtitle"></p>
         </div>
-        <button type="button" class="btn btn-ghost btn-sm" data-close-modal="eventDetailsModal">
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="eventDetailsModal" aria-label="Закрыть">
           <i data-lucide="x"></i>
         </button>
       </div>
@@ -388,7 +419,7 @@
         <button type="button" class="btn btn-secondary" data-close-modal="eventDetailsModal">Закрыть</button>
         <button id="detailViewReportBtn" type="button" class="btn btn-secondary hidden">
           <i data-lucide="images"></i>
-          <span>Просмотреть фотоотчёт</span>
+          <span>Открыть отчёт</span>
         </button>
         <button id="detailUploadBtn" type="button" class="btn btn-primary hidden">
           <i data-lucide="camera"></i>

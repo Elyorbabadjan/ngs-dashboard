@@ -4,14 +4,14 @@
  * блок внимания (#F97316), недельный/месячный календарь и загрузка фотоотчётов.
  */
 
-import { apiRequest } from './api.js';
+import { apiRequest, getLocalCache, setLocalCache } from './api.js';
 import {
   escapeHtml,
   formatDateRu,
   isEventDone,
   isEventOverdue,
   getStatusBadgeInfo,
-  compressImageToJpeg,
+  compressImagesParallel,
   renderIcons,
   showToast
 } from './utils.js';
@@ -37,22 +37,13 @@ const MONTH_NAMES_FULL_GEN = [
 
 export function getCachedEvents(userId) {
   if (!userId) return null;
-  try {
-    const raw = sessionStorage.getItem(EVENTS_CACHE_PREFIX + userId);
-    const parsed = raw ? JSON.parse(raw) : null;
-    return Array.isArray(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
+  const parsed = getLocalCache(EVENTS_CACHE_PREFIX + userId);
+  return Array.isArray(parsed) ? parsed : null;
 }
 
 export function saveCachedEvents(userId, events) {
   if (!userId || !Array.isArray(events)) return;
-  try {
-    sessionStorage.setItem(EVENTS_CACHE_PREFIX + userId, JSON.stringify(events));
-  } catch {
-    // Игнорируем переполнение квоты sessionStorage
-  }
+  setLocalCache(EVENTS_CACHE_PREFIX + userId, events);
 }
 
 let state = {
@@ -126,15 +117,15 @@ export function initDashboardModule(refreshCallback) {
         return;
       }
 
-      const detailTrigger = e.target.closest('[data-action="open-event-details"]');
-      if (detailTrigger) {
-        openEventDetailsModal(detailTrigger.getAttribute('data-event-id'));
-        return;
-      }
-
       const uploadBtn = e.target.closest('[data-action="open-upload"]');
       if (uploadBtn) {
         openPhotoUploadModal(uploadBtn.getAttribute('data-event-id'));
+        return;
+      }
+
+      const detailTrigger = e.target.closest('[data-action="open-event-details"]');
+      if (detailTrigger) {
+        openEventDetailsModal(detailTrigger.getAttribute('data-event-id'));
       }
     });
   }
@@ -172,10 +163,16 @@ export function initDashboardModule(refreshCallback) {
     });
   }
 
-  // Модалка загрузки фотоотчёта
+  // Модалка загрузки фотоотчёта (включая удаление превью до отправки)
   const photoModal = document.getElementById('photoUploadModal');
   if (photoModal) {
     photoModal.addEventListener('click', (e) => {
+      const removeBtn = e.target.closest('[data-action="remove-photo"]');
+      if (removeBtn) {
+        const idx = Number(removeBtn.getAttribute('data-photo-index'));
+        removeCompressedPhotoAt(idx);
+        return;
+      }
       if (e.target === photoModal || e.target.closest('[data-close-modal="photoUploadModal"]')) {
         closePhotoUploadModal();
       }
@@ -790,15 +787,31 @@ function renderCalendarEventCard(ev) {
   const showResp = isManagerRole(state.activeRole);
   const dept = ev.department || ev.category || '';
   const resp = showResp && ev.responsible_id ? resolveResponsibleName(ev.responsible_id) : '';
+  const isDone = isEventDone(ev.status);
+  const statusLow = String(ev.status || '').trim().toLowerCase();
+  const hasReport = statusLow === 'на проверке' || isDone;
 
   return `
-    <button type="button" class="cal-event-card status-${statusKind}" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
+    <div role="button" tabindex="0" class="cal-event-card status-${statusKind}" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
       <div class="cal-event-top">
         <span class="cal-event-title">${escapeHtml(ev.short_title)}</span>
         <span class="cal-status-dot status-${statusKind}"></span>
       </div>
       <div class="cal-event-meta">${escapeHtml([dept, resp].filter(Boolean).join(' • '))}</div>
-    </button>
+      <div class="cal-mobile-action">
+        ${!isDone ? `
+          <button type="button" class="btn btn-primary btn-sm" style="width: 100%;" data-action="open-upload" data-event-id="${escapeHtml(ev.event_id)}">
+            <i data-lucide="camera"></i>
+            <span>Загрузить фотоотчёт</span>
+          </button>
+        ` : hasReport ? `
+          <button type="button" class="btn btn-secondary btn-sm" style="width: 100%;" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
+            <i data-lucide="images"></i>
+            <span>Открыть отчёт</span>
+          </button>
+        ` : ''}
+      </div>
+    </div>
   `;
 }
 
@@ -930,16 +943,16 @@ function openPhotoUploadModal(eventId) {
   state.compressedPhotos = [];
 
   const titleEl = document.getElementById('photoUploadEventTitle');
-  const previewEl = document.getElementById('photoPreviewInfo');
   const noteEl = document.getElementById('photoTeacherNote');
   const inputEl = document.getElementById('photoFileInput');
   const modal = document.getElementById('photoUploadModal');
 
   if (titleEl) titleEl.textContent = ev.short_title;
-  if (previewEl) previewEl.textContent = 'Выберите до 10 фотографий (с камеры или из галереи).';
   if (noteEl) noteEl.value = '';
   if (inputEl) inputEl.value = '';
+  renderPhotoPreviews();
   if (modal) modal.classList.remove('hidden');
+  renderIcons();
 }
 
 function closePhotoUploadModal() {
@@ -949,29 +962,60 @@ function closePhotoUploadModal() {
   state.compressedPhotos = [];
 }
 
-async function handlePhotoFilesSelected(e) {
-  const files = Array.from(e.target.files || []).slice(0, 10);
+function removeCompressedPhotoAt(index) {
+  if (isNaN(index) || index < 0 || index >= state.compressedPhotos.length) return;
+  state.compressedPhotos.splice(index, 1);
+  renderPhotoPreviews();
+  renderIcons();
+}
+
+function renderPhotoPreviews() {
   const previewEl = document.getElementById('photoPreviewInfo');
-  if (!files.length) {
-    state.compressedPhotos = [];
-    if (previewEl) previewEl.textContent = 'Файлы не выбраны.';
+  const gridEl = document.getElementById('photoPreviewGrid');
+  const photos = state.compressedPhotos;
+
+  if (photos.length === 0) {
+    if (previewEl) previewEl.textContent = 'Снимки ещё не выбраны (до 10 фото).';
+    if (gridEl) gridEl.innerHTML = '';
     return;
   }
 
-  if (previewEl) previewEl.textContent = `Сжатие ${files.length} фото...`;
+  const totalKb = photos.reduce((sum, p) => sum + p.sizeKb, 0);
+  if (previewEl) {
+    previewEl.textContent = `Выбрано: ${photos.length} фото (~${totalKb} КБ после сжатия JPEG 900px).`;
+  }
+  if (gridEl) {
+    gridEl.innerHTML = photos.map((p, idx) => `
+      <div class="photo-preview-item">
+        <img src="${p.dataUrl}" alt="Фото ${idx + 1}" />
+        <button type="button" class="photo-remove-btn" data-action="remove-photo" data-photo-index="${idx}" aria-label="Удалить фото">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+    `).join('');
+  }
+}
+
+async function handlePhotoFilesSelected(e) {
+  const newlySelected = Array.from(e.target.files || []);
+  const previewEl = document.getElementById('photoPreviewInfo');
+  if (!newlySelected.length) return;
+
+  const availableSlots = Math.max(0, 10 - state.compressedPhotos.length);
+  const filesToProcess = newlySelected.slice(0, availableSlots);
+  if (filesToProcess.length === 0) {
+    showToast('Максимум 10 фотографий в одном отчёте.', 'warn');
+    return;
+  }
+
+  if (previewEl) previewEl.textContent = `Быстрое сжатие ${filesToProcess.length} фото...`;
   try {
-    const compressed = [];
-    for (const file of files) {
-      const item = await compressImageToJpeg(file, 1600, 0.8);
-      compressed.push(item);
-    }
-    state.compressedPhotos = compressed;
-    const totalKb = compressed.reduce((sum, p) => sum + p.sizeKb, 0);
-    if (previewEl) {
-      previewEl.textContent = `Готово к отправке: ${compressed.length} фото (~${totalKb} КБ после сжатия JPEG).`;
-    }
+    const compressed = await compressImagesParallel(filesToProcess, 900, 0.65);
+    state.compressedPhotos = state.compressedPhotos.concat(compressed);
+    e.target.value = '';
+    renderPhotoPreviews();
+    renderIcons();
   } catch (err) {
-    state.compressedPhotos = [];
     if (previewEl) previewEl.textContent = err.message;
     showToast(err.message, 'error');
   }
@@ -984,42 +1028,49 @@ async function handlePhotoUploadSubmit(e) {
     return;
   }
 
-  const submitBtn = document.getElementById('photoSubmitBtn');
+  const targetEvent = state.uploadTargetEvent;
+  const eventId = targetEvent.event_id;
+  const previousStatus = targetEvent.status;
   const note = document.getElementById('photoTeacherNote')?.value.trim() || '';
-  const total = state.compressedPhotos.length;
-  const eventId = state.uploadTargetEvent.event_id;
+  const photosPayload = state.compressedPhotos.map((photo, index) => ({
+    base64: photo.base64,
+    mimeType: photo.mimeType,
+    fileName: `${eventId}_photo_${index + 1}.jpg`
+  }));
 
-  if (submitBtn) {
-    submitBtn.disabled = true;
-    submitBtn.innerHTML = `<span class="spinner"></span><span>Отправка (${total} фото)...</span>`;
+  // Optimistic UI: мгновенно закрываем модалку, обновляем статус в интерфейсе и кэше
+  closePhotoUploadModal();
+  targetEvent.status = 'На проверке';
+  if (state.currentUser && state.currentUser.user_id) {
+    saveCachedEvents(state.currentUser.user_id, state.events);
   }
+  renderDashboard(state.events, state.activeRole, state.usersMap, state.currentUser, state.activeNav);
+
+  const bgIndicator = document.getElementById('bgUploadIndicator');
+  const bgText = document.getElementById('bgUploadText');
+  if (bgText) bgText.textContent = `Фоновая отправка (${photosPayload.length} фото)...`;
+  if (bgIndicator) bgIndicator.classList.remove('hidden');
 
   try {
-    const photosPayload = state.compressedPhotos.map((photo, index) => ({
-      base64: photo.base64,
-      mimeType: photo.mimeType,
-      fileName: `${eventId}_photo_${index + 1}.jpg`
-    }));
-
-    await apiRequest('uploadPhotoReport', {
-      event_id: eventId,
-      note,
-      photos: photosPayload
-    });
-
-    showToast('Фотоотчёт успешно отправлен на проверку.', 'success');
-    closePhotoUploadModal();
+    await apiRequest(
+      'uploadPhotoReport',
+      { event_id: eventId, note, photos: photosPayload },
+      { silentLoader: true }
+    );
+    showToast('Фотоотчёт успешно доставлен и отправлен на проверку.', 'success');
     if (typeof onDataUpdated === 'function') {
       await onDataUpdated();
     }
   } catch (err) {
+    // Откат оптимистичного обновления при ошибке сервера
+    targetEvent.status = previousStatus;
+    if (state.currentUser && state.currentUser.user_id) {
+      saveCachedEvents(state.currentUser.user_id, state.events);
+    }
+    renderDashboard(state.events, state.activeRole, state.usersMap, state.currentUser, state.activeNav);
     showToast(err.message || 'Не удалось загрузить фотоотчёт.', 'error');
   } finally {
-    if (submitBtn) {
-      submitBtn.disabled = false;
-      submitBtn.innerHTML = '<i data-lucide="upload"></i><span>Отправить фотоотчёт</span>';
-      renderIcons();
-    }
+    if (bgIndicator) bgIndicator.classList.add('hidden');
   }
 }
 
