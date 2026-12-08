@@ -25,6 +25,7 @@ import {
   initCustomDropdowns,
   syncCustomDropdown,
   initCustomDatepickers,
+  initSearchClearButtons,
   renderIcons,
   showToast
 } from './utils.js';
@@ -293,7 +294,11 @@ export function initAdminModule(refreshCallback, subTabCallback = null) {
         const savedY = window.scrollY;
         adminState.userStageFilter = stagePill.getAttribute('data-staff-stage') || '';
         document.querySelectorAll('[data-staff-stage]').forEach((btn) => {
-          btn.classList.toggle('active', btn === stagePill);
+          const isActive = btn === stagePill;
+          btn.classList.toggle('active', isActive);
+          if (btn.getAttribute('data-staff-stage') === '') {
+            btn.classList.toggle('hint-pulse-btn', !isActive);
+          }
         });
         renderUsersListOnly();
         requestAnimationFrame(() => window.scrollTo(0, savedY));
@@ -522,6 +527,7 @@ export function renderAdminPanels(events, users, classes = [], activeRole = 'adm
   populateModalUserSelects();
   initCustomDropdowns(document);
   initCustomDatepickers(document);
+  initSearchClearButtons(document);
   renderIcons();
 }
 
@@ -989,7 +995,7 @@ function renderUsersSubTabHtml() {
         <button type="button" class="direction-pill ${adminState.userStageFilter === 'Старшая школа' ? 'active' : ''}" data-staff-stage="Старшая школа">
           <span>Старшая школа</span>
         </button>
-        <button type="button" class="direction-pill ${adminState.userStageFilter === '' ? 'active' : ''}" data-staff-stage="">
+        <button type="button" class="direction-pill ${adminState.userStageFilter === '' ? 'active' : 'hint-pulse-btn'}" data-staff-stage="">
           <span>Вся школа</span>
         </button>
       </div>
@@ -1096,7 +1102,7 @@ function renderUsersListOnly() {
           </button>
         `]
         : []),
-      `<button type="button" class="dept-tab-pill ${adminState.userDeptFilter === '' ? 'active' : ''}" data-staff-dept="">
+      `<button type="button" class="dept-tab-pill ${adminState.userDeptFilter === '' ? 'active' : 'hint-pulse-btn'}" data-staff-dept="">
         <span>Все кафедры</span>
         <span class="dept-tab-count">${baseFiltered.length}</span>
       </button>`
@@ -1124,7 +1130,7 @@ function renderUsersListOnly() {
           <h3 class="section-title">Все кафедры</h3>
           <span class="dept-count-badge">${baseFiltered.length}</span>
         </div>
-        <button type="button" id="toggleAllDeptRowsBtn" class="btn btn-secondary btn-sm" data-action="toggle-all-dept-rows">
+        <button type="button" id="toggleAllDeptRowsBtn" class="btn btn-secondary btn-sm hint-pulse-btn" data-action="toggle-all-dept-rows">
           <i data-lucide="chevrons-up-down"></i>
           <span>Свернуть все</span>
         </button>
@@ -1294,6 +1300,10 @@ function renderUsersListOnly() {
   }
 
   initCustomDropdowns(wrap);
+  initSearchClearButtons(document.getElementById('tabAdminUsers') || document);
+  wrap.classList.remove('soft-fade-in');
+  void wrap.offsetWidth;
+  wrap.classList.add('soft-fade-in');
   renderIcons();
 }
 
@@ -2100,14 +2110,6 @@ function openEditUserModal(userId) {
 
   document.getElementById('editUserStage').value = user.stage || 'Младшая школа';
   document.getElementById('editUserStatus').value = user.status === 'Blocked' ? 'Blocked' : 'Active';
-  const editPinInput = document.getElementById('editUserNewPin');
-  const isAdminLoginOrRole = isTargetAdmin || String(user.login || '').trim().toLowerCase() === 'admin';
-  if (editPinInput) {
-    editPinInput.value = '';
-    editPinInput.minLength = isAdminLoginOrRole ? 4 : 6;
-    editPinInput.maxLength = isAdminLoginOrRole ? 32 : 6;
-    editPinInput.placeholder = isAdminLoginOrRole ? 'От 4 до 32 символов' : 'Строго 6 цифр';
-  }
 
   const roleGroup = document.getElementById('editUserRoleGroup');
   const roleSelect = document.getElementById('editUserRole');
@@ -2137,25 +2139,9 @@ async function handleEditUserSubmit(form) {
   if (roleVal) {
     payload.role = roleVal;
   }
-  const newPin = String(fd.get('newPin') || '').trim();
-  if (newPin) {
-    const targetUser = adminState.users.find((u) => u.user_id === payload.user_id);
-    const isAdminTarget = (targetUser && Array.isArray(targetUser.roles) && targetUser.roles.includes('admin'))
-      || (targetUser && String(targetUser.login || '').trim().toLowerCase() === 'admin')
-      || String(roleVal || '').toLowerCase() === 'admin';
-    const pinErr = validateStaffPinInput(newPin, isAdminTarget);
-    if (pinErr) {
-      showToast(pinErr, 'warn');
-      return;
-    }
-    payload.newPin = newPin;
-  }
 
   try {
     await apiRequest('updateUser', payload);
-    if (newPin) {
-      saveKnownPin(payload.user_id, newPin);
-    }
     showToast('Данные сотрудника обновлены.', 'success');
     closeModal('editUserModal');
     if (onRefreshAll) await onRefreshAll();

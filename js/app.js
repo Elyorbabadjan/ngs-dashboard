@@ -46,8 +46,7 @@ import {
   syncCustomDropdown,
   setCustomDatepickerHolidaysProvider,
   initCustomDatepickers,
-  triggerTactilePop,
-  triggerHeadShake,
+  initSearchClearButtons,
   renderIcons,
   showToast
 } from './modules/utils.js';
@@ -189,6 +188,7 @@ document.addEventListener('DOMContentLoaded', () => {
   setCustomDatepickerHolidaysProvider(() => appState.holidays);
   initCustomDropdowns(document);
   initCustomDatepickers(document);
+  initSearchClearButtons(document);
 });
 
 async function bootstrapAuth() {
@@ -207,16 +207,6 @@ async function bootstrapAuth() {
 
 function bindGlobalEvents() {
   document.addEventListener('click', async (e) => {
-    const tactileTarget = e.target.closest('.direction-pill, .dept-tab-pill, .seg-btn');
-    if (tactileTarget) {
-      triggerTactilePop(tactileTarget);
-    }
-
-    const deleteBtnTarget = e.target.closest('[data-action="delete-user"], [data-action="delete-event"], #editClassDeleteBtn');
-    if (deleteBtnTarget) {
-      triggerHeadShake(deleteBtnTarget);
-    }
-
     if (e.target.closest('[data-action="reload-app"]')) {
       window.location.reload();
       return;
@@ -340,7 +330,6 @@ async function handleLoginSubmit(e) {
         const msgEl = errorBox.querySelector('span');
         if (msgEl) msgEl.textContent = 'Пароль администратора должен содержать от 4 до 32 символов.';
         errorBox.classList.remove('hidden');
-        triggerHeadShake(document.getElementById('loginForm') || errorBox);
       }
       return;
     }
@@ -349,7 +338,6 @@ async function handleLoginSubmit(e) {
       const msgEl = errorBox.querySelector('span');
       if (msgEl) msgEl.textContent = 'Для сотрудников PIN-код должен состоять ровно из 6 цифр';
       errorBox.classList.remove('hidden');
-      triggerHeadShake(document.getElementById('loginForm') || errorBox);
     }
     return;
   }
@@ -371,7 +359,6 @@ async function handleLoginSubmit(e) {
       const msgEl = errorBox.querySelector('span');
       if (msgEl) msgEl.textContent = err.message || 'Ошибка авторизации.';
       errorBox.classList.remove('hidden');
-      triggerHeadShake(document.getElementById('loginForm') || errorBox);
     }
   } finally {
     if (submitBtn) {
@@ -679,6 +666,7 @@ function renderWorkspaceViews() {
   }
   initCustomDropdowns(document);
   initCustomDatepickers(document);
+  initSearchClearButtons(document);
   renderIcons();
 }
 

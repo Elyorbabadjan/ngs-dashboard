@@ -615,22 +615,52 @@ export function initCustomDropdowns(root = document) {
  * Запускает короткий пружинный отклик (tactile-pop) на элементе.
  * @param {HTMLElement|null} el
  */
-export function triggerTactilePop(el) {
-  if (!el) return;
-  el.classList.remove('tactile-pop');
-  void el.offsetWidth;
-  el.classList.add('tactile-pop');
-}
+export function triggerTactilePop() {}
+
+export function triggerHeadShake() {}
 
 /**
- * Запускает короткую анимацию покачивания (head-shake) при ошибке или запрете.
- * @param {HTMLElement|null} el
+ * Добавляет универсальную кнопку быстрого сброса («×») во все строки поиска (.input-icon-wrap).
+ * @param {ParentNode} [root=document]
  */
-export function triggerHeadShake(el) {
-  if (!el) return;
-  el.classList.remove('head-shake');
-  void el.offsetWidth;
-  el.classList.add('head-shake');
+export function initSearchClearButtons(root = document) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+
+  root.querySelectorAll('.input-icon-wrap').forEach((wrap) => {
+    const input = wrap.querySelector('input[type="text"], input[type="search"]');
+    if (!input) return;
+    if (input.id === 'loginInput' || input.id === 'pinInput' || input.classList.contains('custom-combobox-input')) {
+      return;
+    }
+
+    wrap.classList.add('has-search-clear');
+    let clearBtn = wrap.querySelector('.search-clear-btn');
+    if (!clearBtn) {
+      clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'search-clear-btn';
+      clearBtn.setAttribute('aria-label', 'Очистить поиск');
+      clearBtn.setAttribute('title', 'Очистить поиск');
+      clearBtn.textContent = '×';
+      wrap.appendChild(clearBtn);
+
+      const syncVisibility = () => {
+        clearBtn.classList.toggle('is-visible', Boolean(input.value));
+      };
+
+      input.addEventListener('input', syncVisibility);
+      clearBtn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        input.value = '';
+        syncVisibility();
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.focus();
+      });
+    }
+
+    clearBtn.classList.toggle('is-visible', Boolean(input.value));
+  });
 }
 
 // === Кастомный Datepicker (замена нативного input[type="date"]) ===

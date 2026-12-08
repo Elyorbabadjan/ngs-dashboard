@@ -26,7 +26,7 @@ import {
   initCustomDatepickers,
   syncCustomDatepicker,
   initSearchableCombobox,
-  triggerHeadShake,
+  initSearchClearButtons,
   renderIcons,
   showToast
 } from './utils.js';
@@ -197,11 +197,6 @@ export function initDashboardModule(refreshCallback) {
       if (detailTrigger) {
         openEventDetailsModal(detailTrigger.getAttribute('data-event-id'));
         return;
-      }
-
-      const sundayCell = e.target.closest('.cal-month-cell.is-sunday');
-      if (sundayCell) {
-        triggerHeadShake(sundayCell);
       }
     });
   }
@@ -400,6 +395,7 @@ export function renderDashboard(events, activeRole, usersMap = {}, currentUser =
   }
   initCustomDropdowns(document);
   initCustomDatepickers(document);
+  initSearchClearButtons(document);
   renderIcons();
 }
 
