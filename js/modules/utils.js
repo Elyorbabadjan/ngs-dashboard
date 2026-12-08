@@ -351,3 +351,262 @@ export function compressImageToJpeg(file, maxSide = 900, quality = 0.65) {
 export function compressImagesParallel(files, maxSide = 900, quality = 0.65) {
   return Promise.all(files.map((file) => compressImageToJpeg(file, maxSide, quality)));
 }
+
+/**
+ * Гарантирует присутствие базового нулевого класса 0 «А» в справочнике классов.
+ * @param {Array<Object>} classes
+ * @returns {Array<Object>}
+ */
+export function ensureDefaultClasses(classes) {
+  const list = Array.isArray(classes) ? classes.slice() : [];
+  const hasZeroA = list.some((c) => {
+    const norm = String(c && c.name ? c.name : '').toLowerCase().replace(/[^0-9а-яa-z]/g, '');
+    return norm === '0а' || norm === '0a';
+  });
+  if (!hasZeroA) {
+    list.unshift({
+      class_id: 'CLS-DEFAULT-0A',
+      name: '0 «А»',
+      stage: 'Младшая школа',
+      is_default: true
+    });
+  }
+  return list;
+}
+
+// === Кастомные выпадающие списки (Custom Dropdowns) ===
+
+let activePortalMenu = null;
+let activePortalSelect = null;
+let activePortalTrigger = null;
+let dropdownGlobalEventsBound = false;
+
+function closeActiveCustomDropdown() {
+  if (activePortalMenu && activePortalMenu.parentNode) {
+    activePortalMenu.parentNode.removeChild(activePortalMenu);
+  }
+  if (activePortalTrigger) {
+    activePortalTrigger.classList.remove('is-open');
+    activePortalTrigger.setAttribute('aria-expanded', 'false');
+  }
+  activePortalMenu = null;
+  activePortalSelect = null;
+  activePortalTrigger = null;
+}
+
+function bindGlobalDropdownListeners() {
+  if (dropdownGlobalEventsBound) return;
+  dropdownGlobalEventsBound = true;
+
+  document.addEventListener('click', (e) => {
+    if (!activePortalMenu) return;
+    if (activePortalMenu.contains(e.target)) return;
+    if (activePortalTrigger && activePortalTrigger.contains(e.target)) return;
+    closeActiveCustomDropdown();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && activePortalMenu) {
+      closeActiveCustomDropdown();
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    if (activePortalMenu) closeActiveCustomDropdown();
+  });
+
+  document.addEventListener('scroll', (e) => {
+    if (!activePortalMenu) return;
+    if (e.target === activePortalMenu || activePortalMenu.contains(e.target)) return;
+    closeActiveCustomDropdown();
+  }, true);
+}
+
+function getSelectedOptionLabel(selectEl) {
+  const opt = selectEl.selectedOptions && selectEl.selectedOptions[0]
+    ? selectEl.selectedOptions[0]
+    : selectEl.options[selectEl.selectedIndex];
+  return opt ? opt.textContent.trim() : 'Выберите...';
+}
+
+export function syncCustomDropdown(selectEl) {
+  if (!selectEl || !selectEl._customWrapper) return;
+  const wrapper = selectEl._customWrapper;
+  const trigger = wrapper.querySelector('.custom-dropdown-trigger');
+  const labelEl = wrapper.querySelector('.custom-dropdown-label');
+
+  wrapper.classList.toggle('hidden', selectEl.classList.contains('hidden'));
+  if (trigger) {
+    trigger.disabled = Boolean(selectEl.disabled);
+    trigger.classList.toggle('is-disabled', Boolean(selectEl.disabled));
+  }
+  if (labelEl) {
+    labelEl.textContent = getSelectedOptionLabel(selectEl);
+  }
+}
+
+function openCustomDropdownMenu(selectEl, triggerBtn) {
+  if (selectEl.disabled) return;
+  if (activePortalSelect === selectEl) {
+    closeActiveCustomDropdown();
+    return;
+  }
+
+  closeActiveCustomDropdown();
+
+  const menu = document.createElement('div');
+  menu.className = 'custom-dropdown-menu';
+  menu.setAttribute('role', 'listbox');
+
+  const buildOptionBtn = (opt) => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'custom-dropdown-item';
+    const isSelected = opt.value === selectEl.value && opt.selected;
+    if (isSelected) item.classList.add('is-selected');
+    if (opt.disabled) item.disabled = true;
+
+    const textSpan = document.createElement('span');
+    textSpan.className = 'custom-dropdown-item-text';
+    textSpan.textContent = opt.textContent.trim();
+    item.appendChild(textSpan);
+
+    if (isSelected) {
+      const checkSpan = document.createElement('span');
+      checkSpan.className = 'custom-dropdown-check';
+      checkSpan.textContent = '✓';
+      item.appendChild(checkSpan);
+    }
+
+    item.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (opt.disabled) return;
+      const changed = selectEl.value !== opt.value;
+      selectEl.value = opt.value;
+      syncCustomDropdown(selectEl);
+      closeActiveCustomDropdown();
+      if (changed) {
+        selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    return item;
+  };
+
+  Array.from(selectEl.children).forEach((child) => {
+    if (child.tagName === 'OPTGROUP') {
+      const groupLabel = document.createElement('div');
+      groupLabel.className = 'custom-dropdown-group-label';
+      groupLabel.textContent = child.label || '';
+      menu.appendChild(groupLabel);
+      Array.from(child.children).forEach((opt) => {
+        if (opt.tagName === 'OPTION') menu.appendChild(buildOptionBtn(opt));
+      });
+    } else if (child.tagName === 'OPTION') {
+      menu.appendChild(buildOptionBtn(child));
+    }
+  });
+
+  document.body.appendChild(menu);
+
+  const rect = triggerBtn.getBoundingClientRect();
+  const menuWidth = Math.min(Math.max(rect.width, 190), window.innerWidth - 16);
+  menu.style.width = `${menuWidth}px`;
+
+  const menuRect = menu.getBoundingClientRect();
+  const spaceBelow = window.innerHeight - rect.bottom - 8;
+  const spaceAbove = rect.top - 8;
+  const openUpward = spaceBelow < Math.min(menuRect.height, 240) && spaceAbove > spaceBelow;
+
+  let left = rect.left;
+  if (left + menuWidth > window.innerWidth - 8) {
+    left = Math.max(8, window.innerWidth - menuWidth - 8);
+  }
+  const top = openUpward
+    ? Math.max(8, rect.top - Math.min(menuRect.height, 240) - 6)
+    : Math.min(window.innerHeight - 16, rect.bottom + 6);
+
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+
+  triggerBtn.classList.add('is-open');
+  triggerBtn.setAttribute('aria-expanded', 'true');
+
+  const selectedEl = menu.querySelector('.custom-dropdown-item.is-selected');
+  if (selectedEl) {
+    selectedEl.scrollIntoView({ block: 'nearest' });
+  }
+
+  activePortalMenu = menu;
+  activePortalSelect = selectEl;
+  activePortalTrigger = triggerBtn;
+}
+
+/**
+ * Превращает все нативные <select> внутри root в кастомные SaaS-дропдауны,
+ * сохраняя полную совместимость с FormData, .value и событием change.
+ * @param {ParentNode} [root=document]
+ */
+export function initCustomDropdowns(root = document) {
+  bindGlobalDropdownListeners();
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+
+  const selects = root.querySelectorAll('select:not([data-native="true"])');
+  selects.forEach((selectEl) => {
+    if (selectEl._customWrapper && selectEl._customWrapper.isConnected) {
+      syncCustomDropdown(selectEl);
+      return;
+    }
+
+    selectEl.classList.add('custom-select-native');
+    selectEl.setAttribute('tabindex', '-1');
+    selectEl.setAttribute('aria-hidden', 'true');
+
+    const wrapper = document.createElement('div');
+    wrapper.className = 'custom-dropdown';
+    if (selectEl.classList.contains('select-sm')) wrapper.classList.add('custom-dropdown-sm');
+    if (selectEl.classList.contains('select-xs')) wrapper.classList.add('custom-dropdown-xs');
+    if (selectEl.classList.contains('homeroom-select')) wrapper.classList.add('custom-dropdown-homeroom');
+    if (selectEl.classList.contains('dept-head-select')) wrapper.classList.add('custom-dropdown-dept-head');
+    if (selectEl.classList.contains('hidden')) wrapper.classList.add('hidden');
+
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'custom-dropdown-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+    if (selectEl.getAttribute('aria-label')) {
+      trigger.setAttribute('aria-label', selectEl.getAttribute('aria-label'));
+    }
+
+    const labelSpan = document.createElement('span');
+    labelSpan.className = 'custom-dropdown-label';
+    labelSpan.textContent = getSelectedOptionLabel(selectEl);
+
+    const arrowSpan = document.createElement('span');
+    arrowSpan.className = 'custom-dropdown-arrow';
+    arrowSpan.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>';
+
+    trigger.appendChild(labelSpan);
+    trigger.appendChild(arrowSpan);
+    wrapper.appendChild(trigger);
+
+    if (selectEl.parentNode) {
+      selectEl.parentNode.insertBefore(wrapper, selectEl.nextSibling);
+    }
+
+    selectEl._customWrapper = wrapper;
+
+    trigger.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openCustomDropdownMenu(selectEl, trigger);
+    });
+
+    selectEl.addEventListener('change', () => syncCustomDropdown(selectEl));
+
+    if (typeof MutationObserver !== 'undefined') {
+      const obs = new MutationObserver(() => syncCustomDropdown(selectEl));
+      obs.observe(selectEl, { attributes: true, attributeFilter: ['class', 'disabled'], childList: true });
+    }
+  });
+}

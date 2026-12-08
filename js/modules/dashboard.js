@@ -20,6 +20,9 @@ import {
   isEventOverdue,
   getStatusBadgeInfo,
   compressImagesParallel,
+  ensureDefaultClasses,
+  initCustomDropdowns,
+  syncCustomDropdown,
   renderIcons,
   showToast
 } from './utils.js';
@@ -127,7 +130,10 @@ export function initDashboardModule(refreshCallback) {
         const val = pillBtn.getAttribute('data-direction-pill');
         state.filters.category = state.filters.category === val ? '' : val;
         const catSelect = document.getElementById('filterCategory');
-        if (catSelect) catSelect.value = state.filters.category;
+        if (catSelect) {
+          catSelect.value = state.filters.category;
+          syncCustomDropdown(catSelect);
+        }
         syncDirectionPillsUi();
         renderActiveDashboardSection();
         return;
@@ -369,7 +375,7 @@ export function renderDashboard(events, activeRole, usersMap = {}, currentUser =
   state.usersMap = usersMap;
   state.currentUser = currentUser;
   state.activeNav = activeNav;
-  state.classes = Array.isArray(classes) ? classes : [];
+  state.classes = ensureDefaultClasses(classes);
   state.holidays = Array.isArray(holidays) ? holidays : [];
 
   if (activeNav === 'overview') {
@@ -379,6 +385,7 @@ export function renderDashboard(events, activeRole, usersMap = {}, currentUser =
   } else if (activeNav === 'reports') {
     renderReportsTab();
   }
+  initCustomDropdowns(document);
   renderIcons();
 }
 
@@ -1218,6 +1225,7 @@ function openCreateClassEventModal(presetDate = '') {
   validateClassEventDateLock();
 
   modal.classList.remove('hidden');
+  initCustomDropdowns(modal);
   renderIcons();
 }
 
@@ -1285,6 +1293,7 @@ function openHolidayModal(dateIso) {
   }
 
   modal.classList.remove('hidden');
+  initCustomDropdowns(modal);
   renderIcons();
 }
 

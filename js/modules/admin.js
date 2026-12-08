@@ -21,6 +21,9 @@ import {
   getUserStatusLabel,
   getStatusBadgeInfo,
   isEventOverdue,
+  ensureDefaultClasses,
+  initCustomDropdowns,
+  syncCustomDropdown,
   renderIcons,
   showToast
 } from './utils.js';
@@ -28,16 +31,29 @@ import {
 const USERS_CACHE_PREFIX = 'ngs_cache_users_';
 const CLASSES_CACHE_PREFIX = 'ngs_cache_classes_';
 const FIXED_DEPARTMENTS = [
+  'Администрация',
   'Начальные классы',
   'Филология',
   'Иностранные языки',
-  'Математика',
+  'Точные науки (младшая школа)',
+  'Точные науки (старшая школа)',
   'Естественные науки',
   'Информатика',
   'История и обществознание',
-  'Физическая культура и эстетика',
-  'Администрация'
+  'Физическая культура и эстетика'
 ];
+
+function resolveStaffDepartment(user) {
+  const rawDept = String((user && user.department) || '').trim();
+  const low = rawDept.toLowerCase();
+  if (low === 'математика' || low === 'точные науки') {
+    const stage = String((user && user.stage) || '').trim();
+    return stage === 'Младшая школа'
+      ? 'Точные науки (младшая школа)'
+      : 'Точные науки (старшая школа)';
+  }
+  return rawDept;
+}
 
 export function getCachedUsers(userId) {
   if (!userId) return null;
@@ -73,7 +89,7 @@ let adminState = {
   directorySubTab: 'users', // 'users' | 'classes'
   userSearch: '',
   userStageFilter: '',
-  collapsedDepts: {},
+  userDeptFilter: '',
   dirParsedUsers: [],
   dirParsedClasses: []
 };
@@ -217,31 +233,10 @@ export function initAdminModule(refreshCallback, subTabCallback = null) {
         return;
       }
 
-      const toggleAllBtn = e.target.closest('[data-action="toggle-all-depts"]');
-      if (toggleAllBtn) {
-        const cards = Array.from(document.querySelectorAll('.dept-group-card[data-dept-card]'));
-        const hasExpanded = cards.some((c) => !c.classList.contains('is-collapsed'));
-        const collapseAll = hasExpanded;
-        cards.forEach((c) => {
-          const d = c.getAttribute('data-dept-card');
-          if (d) adminState.collapsedDepts[d] = collapseAll;
-          c.classList.toggle('is-collapsed', collapseAll);
-        });
-        const labelEl = toggleAllBtn.querySelector('span');
-        if (labelEl) labelEl.textContent = collapseAll ? 'Развернуть все' : 'Свернуть все';
-        return;
-      }
-
-      const deptHeader = e.target.closest('.dept-group-header');
-      if (deptHeader && !e.target.closest('.dept-inline-head-control')) {
-        const card = deptHeader.closest('.dept-group-card');
-        if (card) {
-          const d = card.getAttribute('data-dept-card');
-          const nextCollapsed = !card.classList.contains('is-collapsed');
-          card.classList.toggle('is-collapsed', nextCollapsed);
-          if (d) adminState.collapsedDepts[d] = nextCollapsed;
-          updateToggleAllDeptsBtnLabel();
-        }
+      const deptPill = e.target.closest('[data-staff-dept]');
+      if (deptPill) {
+        adminState.userDeptFilter = deptPill.getAttribute('data-staff-dept') || '';
+        renderUsersListOnly();
         return;
       }
 
@@ -320,6 +315,7 @@ export function initAdminModule(refreshCallback, subTabCallback = null) {
     } else if (num >= 6 && num <= 11) {
       stageSelect.value = 'Старшая школа';
     }
+    syncCustomDropdown(stageSelect);
   });
 
   const deptHeadsModal = document.getElementById('deptHeadsModal');
@@ -388,7 +384,10 @@ function bindModal(modalId, formId, submitHandler) {
 
 function openModal(modalId) {
   const modal = document.getElementById(modalId);
-  if (modal) modal.classList.remove('hidden');
+  if (modal) {
+    modal.classList.remove('hidden');
+    initCustomDropdowns(modal);
+  }
 }
 
 function closeModal(modalId) {
@@ -399,7 +398,7 @@ function closeModal(modalId) {
 export function renderAdminPanels(events, users, classes = [], activeRole = 'admin') {
   adminState.events = Array.isArray(events) ? events : [];
   adminState.users = Array.isArray(users) ? users : [];
-  adminState.classes = Array.isArray(classes) ? classes : [];
+  adminState.classes = ensureDefaultClasses(classes);
   adminState.activeRole = activeRole;
 
   if (activeRole === 'org_admin') {
@@ -411,6 +410,7 @@ export function renderAdminPanels(events, users, classes = [], activeRole = 'adm
     renderAdminUsersTab();
   }
   populateModalUserSelects();
+  initCustomDropdowns(document);
   renderIcons();
 }
 
@@ -881,37 +881,16 @@ function renderUsersSubTabHtml() {
           <i data-lucide="search"></i>
           <input id="adminUserSearch" type="text" class="input" placeholder="Поиск по ФИО, логину или классу..." value="${escapeHtml(adminState.userSearch)}" />
         </div>
-        <button type="button" id="toggleAllDeptsBtn" class="btn btn-secondary btn-sm" data-action="toggle-all-depts">
-          <i data-lucide="chevrons-up-down"></i>
-          <span>Свернуть все</span>
-        </button>
       </div>
     </div>
 
-    <div id="adminUsersListWrap" class="staff-groups-wrap"></div>
+    <div id="adminDeptPillsWrap" class="dept-filter-pills"></div>
+    <div id="adminSelectedDeptBar" class="hidden"></div>
+    <div id="adminUsersListWrap" class="table-wrap"></div>
   `;
 }
 
-function updateToggleAllDeptsBtnLabel() {
-  const btn = document.getElementById('toggleAllDeptsBtn');
-  if (!btn) return;
-  const cards = Array.from(document.querySelectorAll('.dept-group-card[data-dept-card]'));
-  const hasExpanded = cards.some((c) => !c.classList.contains('is-collapsed'));
-  const span = btn.querySelector('span');
-  if (span) span.textContent = hasExpanded ? 'Свернуть все' : 'Развернуть все';
-}
-
-const STAFF_DEPARTMENT_ORDER = [
-  'Администрация',
-  'Начальные классы',
-  'Филология',
-  'Иностранные языки',
-  'Математика',
-  'Естественные науки',
-  'Информатика',
-  'История и обществознание',
-  'Физическая культура и эстетика'
-];
+const STAFF_DEPARTMENT_ORDER = FIXED_DEPARTMENTS.slice();
 
 function getStaffSortRank(u) {
   const roles = Array.isArray(u.roles) ? u.roles : [];
@@ -922,11 +901,34 @@ function getStaffSortRank(u) {
   return 4;
 }
 
+function buildDeptHeadSelectorHtml(dept) {
+  if (!dept || dept === 'Администрация' || dept === 'Другие кафедры') return '';
+  const allDeptActive = adminState.users
+    .filter((u) => u.status === 'Active' && resolveStaffDepartment(u).toLowerCase() === dept.toLowerCase())
+    .sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || ''), 'ru'));
+  const currentHead = allDeptActive.find((u) => Array.isArray(u.roles) && u.roles.includes('dept_head'));
+
+  return `
+    <div class="dept-inline-head-control">
+      <label class="dept-inline-head-label">Заведующий кафедрой:</label>
+      <select class="select select-sm dept-head-select" data-dept="${escapeHtml(dept)}" aria-label="Заведующий кафедрой ${escapeHtml(dept)}">
+        <option value="">— Не назначен —</option>
+        ${allDeptActive.map((u) => {
+          const selected = currentHead && currentHead.user_id === u.user_id ? 'selected' : '';
+          return `<option value="${escapeHtml(u.user_id)}" ${selected}>${escapeHtml(u.full_name)}</option>`;
+        }).join('')}
+      </select>
+    </div>
+  `;
+}
+
 function renderUsersListOnly() {
   const wrap = document.getElementById('adminUsersListWrap');
+  const deptPillsWrap = document.getElementById('adminDeptPillsWrap');
+  const selectedDeptBar = document.getElementById('adminSelectedDeptBar');
   if (!wrap) return;
 
-  const filtered = adminState.users.filter((u) => {
+  const baseFiltered = adminState.users.filter((u) => {
     if (String(u.status) === 'Archived') return false;
     const stageVal = String(u.stage || '').trim();
     if (adminState.userStageFilter === 'Младшая школа') {
@@ -936,24 +938,20 @@ function renderUsersListOnly() {
     }
     if (adminState.userSearch) {
       const homeroom = String(u.homeroom_class || u.homeroomClass || '').trim();
-      const hay = `${u.full_name} ${u.login} ${u.department} ${homeroom}`.toLowerCase();
+      const resolvedDept = resolveStaffDepartment(u);
+      const hay = `${u.full_name} ${u.login} ${resolvedDept} ${u.department} ${homeroom}`.toLowerCase();
       if (!hay.includes(adminState.userSearch)) return false;
     }
     return true;
   });
 
-  if (filtered.length === 0) {
-    wrap.innerHTML = '<div class="card empty-state">Сотрудники по фильтру не найдены.</div>';
-    return;
-  }
-
   const grouped = {};
   STAFF_DEPARTMENT_ORDER.forEach((d) => { grouped[d] = []; });
   const otherKey = 'Другие кафедры';
 
-  filtered.forEach((u) => {
-    const rawDept = String(u.department || '').trim();
-    const matchedDept = STAFF_DEPARTMENT_ORDER.find((d) => d.toLowerCase() === rawDept.toLowerCase());
+  baseFiltered.forEach((u) => {
+    const resolvedDept = resolveStaffDepartment(u);
+    const matchedDept = STAFF_DEPARTMENT_ORDER.find((d) => d.toLowerCase() === resolvedDept.toLowerCase());
     if (matchedDept) {
       grouped[matchedDept].push(u);
     } else {
@@ -962,12 +960,63 @@ function renderUsersListOnly() {
     }
   });
 
-  const deptKeys = STAFF_DEPARTMENT_ORDER.slice();
-  if (grouped[otherKey] && grouped[otherKey].length > 0) {
-    deptKeys.push(otherKey);
+  if (deptPillsWrap) {
+    const pillsHtml = [
+      `<button type="button" class="dept-tab-pill ${adminState.userDeptFilter === '' ? 'active' : ''}" data-staff-dept="">
+        <span>Все кафедры</span>
+        <span class="dept-tab-count">${baseFiltered.length}</span>
+      </button>`,
+      ...STAFF_DEPARTMENT_ORDER.map((dept) => {
+        const count = grouped[dept] ? grouped[dept].length : 0;
+        return `
+          <button type="button" class="dept-tab-pill ${adminState.userDeptFilter === dept ? 'active' : ''}" data-staff-dept="${escapeHtml(dept)}">
+            <span>${escapeHtml(dept)}</span>
+            <span class="dept-tab-count">${count}</span>
+          </button>
+        `;
+      })
+    ];
+    if (grouped[otherKey] && grouped[otherKey].length > 0) {
+      pillsHtml.push(`
+        <button type="button" class="dept-tab-pill ${adminState.userDeptFilter === otherKey ? 'active' : ''}" data-staff-dept="${otherKey}">
+          <span>${otherKey}</span>
+          <span class="dept-tab-count">${grouped[otherKey].length}</span>
+        </button>
+      `);
+    }
+    deptPillsWrap.innerHTML = pillsHtml.join('');
   }
 
-  const sortedClassNames = adminState.classes
+  const isSingleDept = adminState.userDeptFilter !== '';
+  if (selectedDeptBar) {
+    if (isSingleDept && adminState.userDeptFilter !== 'Администрация' && adminState.userDeptFilter !== otherKey) {
+      const deptCount = (grouped[adminState.userDeptFilter] || []).length;
+      selectedDeptBar.className = 'card selected-dept-bar';
+      selectedDeptBar.innerHTML = `
+        <div class="dept-group-title-wrap">
+          <h3 class="section-title">${escapeHtml(adminState.userDeptFilter)}</h3>
+          <span class="dept-count-badge">${deptCount}</span>
+        </div>
+        ${buildDeptHeadSelectorHtml(adminState.userDeptFilter)}
+      `;
+      initCustomDropdowns(selectedDeptBar);
+    } else {
+      selectedDeptBar.className = 'hidden';
+      selectedDeptBar.innerHTML = '';
+    }
+  }
+
+  const deptKeysToRender = isSingleDept
+    ? [adminState.userDeptFilter]
+    : [...STAFF_DEPARTMENT_ORDER, ...(grouped[otherKey] && grouped[otherKey].length > 0 ? [otherKey] : [])];
+
+  const visibleMembersTotal = deptKeysToRender.reduce((acc, d) => acc + (grouped[d] ? grouped[d].length : 0), 0);
+  if (visibleMembersTotal === 0) {
+    wrap.innerHTML = '<div class="empty-state">Сотрудники по фильтру не найдены.</div>';
+    return;
+  }
+
+  const sortedClassNames = ensureDefaultClasses(adminState.classes)
     .map((c) => String(c.name || '').trim())
     .filter(Boolean)
     .sort((a, b) => {
@@ -977,9 +1026,65 @@ function renderUsersListOnly() {
       return a.localeCompare(b, 'ru');
     });
 
-  const cardsHtml = deptKeys
+  const renderMemberRow = (u) => {
+    const isBlocked = u.status === 'Blocked';
+    const rolesArr = Array.isArray(u.roles) ? u.roles : [];
+    const isDeptHead = rolesArr.includes('dept_head');
+    const roleText = rolesArr.map(getRoleLabel).join(', ');
+    const homeroom = String(u.homeroom_class || u.homeroomClass || '').trim();
+    const classOpts = sortedClassNames.slice();
+    if (homeroom && !classOpts.includes(homeroom)) {
+      classOpts.unshift(homeroom);
+    }
+
+    return `
+      <tr>
+        <td class="td-primary">
+          <div class="staff-person-inline">
+            <span class="staff-person-name">${escapeHtml(u.full_name)}</span>
+            <span class="staff-login-badge">${escapeHtml(u.login || '—')}</span>
+          </div>
+        </td>
+        <td data-label="Звено">${escapeHtml(u.stage || '—')}</td>
+        <td data-label="Роль">
+          <span class="badge ${isDeptHead ? 'badge-dept-head' : 'badge-neutral'}">${escapeHtml(roleText)}</span>
+        </td>
+        <td data-label="Кл. руководство">
+          <select class="select homeroom-select" data-user-id="${escapeHtml(u.user_id)}" aria-label="Классное руководство для ${escapeHtml(u.full_name)}">
+            <option value="">— Нет —</option>
+            ${classOpts.map((clsName) => `<option value="${escapeHtml(clsName)}" ${homeroom === clsName ? 'selected' : ''}>${escapeHtml(clsName)}</option>`).join('')}
+          </select>
+        </td>
+        <td data-label="Статус">
+          <span class="badge ${isBlocked ? 'badge-danger' : 'badge-status-active'}">
+            ${isBlocked ? 'Заблокирован' : 'Активен'}
+          </span>
+        </td>
+        <td data-label="Действия">
+          <div class="row-actions" style="flex-wrap: nowrap;">
+            <button type="button" class="btn btn-secondary btn-icon-sm"
+              data-action="open-edit-user"
+              data-user-id="${escapeHtml(u.user_id)}"
+              title="Редактировать" aria-label="Редактировать">
+              <i data-lucide="pencil"></i>
+            </button>
+            <button type="button" class="btn btn-ghost btn-icon-sm"
+              data-action="delete-user"
+              data-user-id="${escapeHtml(u.user_id)}"
+              data-user-name="${escapeHtml(u.full_name)}"
+              title="Удалить" aria-label="Удалить">
+              <i data-lucide="trash-2"></i>
+            </button>
+          </div>
+        </td>
+      </tr>
+    `;
+  };
+
+  const tbodyChunks = [];
+  deptKeysToRender
     .filter((dept) => grouped[dept] && grouped[dept].length > 0)
-    .map((dept) => {
+    .forEach((dept) => {
       const members = grouped[dept].slice().sort((a, b) => {
         const ra = getStaffSortRank(a);
         const rb = getStaffSortRank(b);
@@ -987,112 +1092,42 @@ function renderUsersListOnly() {
         return String(a.full_name || '').localeCompare(String(b.full_name || ''), 'ru');
       });
 
-      const allDeptActive = adminState.users
-        .filter((u) => u.status === 'Active' && String(u.department || '').trim().toLowerCase() === dept.toLowerCase())
-        .sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || ''), 'ru'));
-      const currentHead = allDeptActive.find((u) => Array.isArray(u.roles) && u.roles.includes('dept_head'));
-
-      const showHeadSelector = dept !== 'Администрация' && dept !== otherKey;
-      const headSelectorHtml = showHeadSelector
-        ? `
-          <div class="dept-inline-head-control">
-            <label class="dept-inline-head-label">Заведующий кафедрой:</label>
-            <select class="select select-sm dept-head-select" data-dept="${escapeHtml(dept)}" aria-label="Заведующий кафедрой ${escapeHtml(dept)}">
-              <option value="">— Не назначен —</option>
-              ${allDeptActive.map((u) => {
-                const selected = currentHead && currentHead.user_id === u.user_id ? 'selected' : '';
-                return `<option value="${escapeHtml(u.user_id)}" ${selected}>${escapeHtml(u.full_name)}</option>`;
-              }).join('')}
-            </select>
-          </div>
-        `
-        : '';
-
-      const rowsHtml = members.map((u) => {
-        const isBlocked = u.status === 'Blocked';
-        const rolesArr = Array.isArray(u.roles) ? u.roles : [];
-        const isDeptHead = rolesArr.includes('dept_head');
-        const roleText = rolesArr.map(getRoleLabel).join(', ');
-        const homeroom = String(u.homeroom_class || u.homeroomClass || '').trim();
-        const classOpts = sortedClassNames.slice();
-        if (homeroom && !classOpts.includes(homeroom)) {
-          classOpts.unshift(homeroom);
-        }
-
-        return `
-          <tr>
-            <td class="td-primary">
-              <div class="staff-person-inline">
-                <span class="staff-person-name">${escapeHtml(u.full_name)}</span>
-                <span class="staff-login-badge">${escapeHtml(u.login || '—')}</span>
-              </div>
-            </td>
-            <td data-label="Звено">${escapeHtml(u.stage || '—')}</td>
-            <td data-label="Роль">
-              <span class="badge ${isDeptHead ? 'badge-dept-head' : 'badge-neutral'}">${escapeHtml(roleText)}</span>
-            </td>
-            <td data-label="Кл. руководство">
-              <select class="select homeroom-select" data-user-id="${escapeHtml(u.user_id)}" aria-label="Классное руководство для ${escapeHtml(u.full_name)}">
-                <option value="">— Нет —</option>
-                ${classOpts.map((clsName) => `<option value="${escapeHtml(clsName)}" ${homeroom === clsName ? 'selected' : ''}>${escapeHtml(clsName)}</option>`).join('')}
-              </select>
-            </td>
-            <td data-label="Статус">
-              ${isBlocked ? '<span class="badge badge-danger">Заблокирован</span>' : ''}
-            </td>
-            <td data-label="Действия">
-              <div class="row-actions" style="flex-wrap: nowrap;">
-                <button type="button" class="btn btn-secondary btn-icon-sm"
-                  data-action="open-edit-user"
-                  data-user-id="${escapeHtml(u.user_id)}"
-                  title="Редактировать" aria-label="Редактировать">
-                  <i data-lucide="pencil"></i>
-                </button>
-                <button type="button" class="btn btn-ghost btn-icon-sm"
-                  data-action="delete-user"
-                  data-user-id="${escapeHtml(u.user_id)}"
-                  data-user-name="${escapeHtml(u.full_name)}"
-                  title="Удалить" aria-label="Удалить">
-                  <i data-lucide="trash-2"></i>
-                </button>
+      if (!isSingleDept) {
+        tbodyChunks.push(`
+          <tr class="dept-divider-row">
+            <td colspan="6">
+              <div class="dept-divider-inner">
+                <div class="dept-group-title-wrap">
+                  <span class="dept-divider-title">${escapeHtml(dept)}</span>
+                  <span class="dept-count-badge">${members.length}</span>
+                </div>
+                ${buildDeptHeadSelectorHtml(dept)}
               </div>
             </td>
           </tr>
-        `;
-      }).join('');
+        `);
+      }
 
-      const isCollapsed = Boolean(adminState.collapsedDepts[dept]);
-      return `
-        <div class="card dept-group-card ${isCollapsed ? 'is-collapsed' : ''}" data-dept-card="${escapeHtml(dept)}">
-          <div class="dept-group-header">
-            <div class="dept-group-title-wrap">
-              <i data-lucide="chevron-down" class="dept-chevron"></i>
-              <h3 class="section-title">${escapeHtml(dept)}</h3>
-              <span class="dept-count-badge">${members.length}</span>
-            </div>
-            ${headSelectorHtml}
-          </div>
-          <div class="dept-group-body table-wrap" style="border: none; border-radius: 0;">
-            <table class="data-table staff-table">
-              <thead>
-                <tr>
-                  <th>Сотрудник</th>
-                  <th>Звено</th>
-                  <th>Роль</th>
-                  <th>Кл. руководство</th>
-                  <th>Статус</th>
-                  <th>Действия</th>
-                </tr>
-              </thead>
-              <tbody>${rowsHtml}</tbody>
-            </table>
-          </div>
-        </div>
-      `;
-    }).join('');
+      tbodyChunks.push(members.map(renderMemberRow).join(''));
+    });
 
-  wrap.innerHTML = cardsHtml;
-  updateToggleAllDeptsBtnLabel();
+  wrap.innerHTML = `
+    <table class="data-table staff-table">
+      <thead>
+        <tr>
+          <th>Сотрудник</th>
+          <th>Звено</th>
+          <th>Роль</th>
+          <th>Кл. руководство</th>
+          <th>Статус</th>
+          <th>Действия</th>
+        </tr>
+      </thead>
+      <tbody>${tbodyChunks.join('')}</tbody>
+    </table>
+  `;
+
+  initCustomDropdowns(wrap);
   renderIcons();
 }
 
@@ -1858,7 +1893,7 @@ function openEditUserModal(userId) {
 
   const deptSelect = document.getElementById('editUserDepartment');
   if (deptSelect) {
-    const userDept = String(user.department || '').trim();
+    const userDept = resolveStaffDepartment(user);
     const opts = FIXED_DEPARTMENTS.slice();
     if (userDept && !opts.includes(userDept)) {
       opts.push(userDept);
@@ -1882,6 +1917,7 @@ function openEditUserModal(userId) {
   }
 
   openModal('editUserModal');
+  initCustomDropdowns(document.getElementById('editUserModal'));
   renderIcons();
 }
 

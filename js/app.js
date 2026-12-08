@@ -41,6 +41,9 @@ import {
   splitFullName,
   isEventDone,
   isEventOverdue,
+  ensureDefaultClasses,
+  initCustomDropdowns,
+  syncCustomDropdown,
   renderIcons,
   showToast
 } from './modules/utils.js';
@@ -177,6 +180,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   bootstrapAuth();
+  initCustomDropdowns(document);
 });
 
 async function bootstrapAuth() {
@@ -219,13 +223,6 @@ function bindGlobalEvents() {
       syncRouteToBrowser(false);
       renderWorkspaceViews();
       return;
-    }
-
-    const deptBtn = e.target.closest('[data-dept-filter]');
-    if (deptBtn) {
-      const dept = deptBtn.getAttribute('data-dept-filter');
-      applyExternalFilters({ department: dept });
-      renderSidebarDepartments();
     }
   });
 
@@ -345,14 +342,14 @@ async function enterApplication(user, isBootstrap) {
   if (hasCache) {
     appState.events = cachedEvents;
     appState.users = Array.isArray(cachedUsers) ? cachedUsers : [];
-    appState.classes = Array.isArray(cachedClasses) ? cachedClasses : [];
+    appState.classes = ensureDefaultClasses(cachedClasses);
     appState.holidays = Array.isArray(cachedHolidays) ? cachedHolidays : [];
     appState.hasRenderedData = true;
     renderWorkspaceViews();
   } else {
     appState.events = [];
     appState.users = [];
-    appState.classes = [];
+    appState.classes = ensureDefaultClasses([]);
     appState.holidays = [];
     appState.hasRenderedData = false;
   }
@@ -421,8 +418,10 @@ function renderHeader() {
       .map((r) => `<option value="${r}" ${r === appState.activeRole ? 'selected' : ''}>${escapeHtml(getRoleLabel(r))}</option>`)
       .join('');
     switcherEl.classList.remove('hidden');
+    syncCustomDropdown(switcherEl);
   } else if (switcherEl) {
     switcherEl.classList.add('hidden');
+    syncCustomDropdown(switcherEl);
   }
 
   const mobileProfile = document.getElementById('mobileUserProfile');
@@ -483,7 +482,6 @@ function renderWorkspaceViews() {
   });
 
   updateReportsCounter();
-  renderSidebarDepartments();
 
   renderDashboard(
     appState.events,
@@ -497,6 +495,7 @@ function renderWorkspaceViews() {
   if (appState.activeRole === 'admin' || appState.activeRole === 'org_admin') {
     renderAdminPanels(appState.events, appState.users, appState.classes, appState.activeRole);
   }
+  initCustomDropdowns(document);
   renderIcons();
 }
 
@@ -505,72 +504,6 @@ function updateReportsCounter() {
     const el = document.getElementById(id);
     if (el) el.classList.add('hidden');
   });
-}
-
-function renderSidebarDepartments() {
-  const container = document.getElementById('sidebarDepartments');
-  if (!container) return;
-
-  const activeDept = getActiveDepartmentFilter();
-  const deptStats = {};
-
-  appState.events.forEach((ev) => {
-    const dept = String(ev.department || '').trim();
-    if (!dept) return;
-    if (!deptStats[dept]) {
-      deptStats[dept] = { total: 0, done: 0, urgent: 0 };
-    }
-    deptStats[dept].total += 1;
-    if (isEventDone(ev.status)) {
-      deptStats[dept].done += 1;
-    } else if (isEventOverdue(ev)) {
-      deptStats[dept].urgent += 1;
-    }
-  });
-
-  const deptNames = Object.keys(deptStats).sort();
-
-  const allBtnHtml = `
-    <button type="button" class="sidebar-item ${activeDept === '' ? 'active' : ''}" data-dept-filter="">
-      <span class="dept-dot" style="background: #1E293B;"></span>
-      <span>Все кафедры</span>
-    </button>
-  `;
-
-  const deptBtnsHtml = deptNames.map((dept) => {
-    const st = deptStats[dept];
-    let dotColor = '#9CA3AF';
-    if (st.urgent > 0) dotColor = '#F97316';
-    else if (st.done === st.total && st.total > 0) dotColor = '#15803D';
-    else if (st.done > 0) dotColor = '#2563EB';
-
-    return `
-      <button type="button" class="sidebar-item ${activeDept === dept ? 'active' : ''}" data-dept-filter="${escapeHtml(dept)}">
-        <span class="dept-dot" style="background: ${dotColor};"></span>
-        <span>${escapeHtml(dept)}</span>
-      </button>
-    `;
-  }).join('');
-
-  const activeHead = activeDept
-    ? appState.users.find(
-      (u) => u.status === 'Active'
-        && String(u.department || '').trim().toLowerCase() === activeDept.toLowerCase()
-        && Array.isArray(u.roles)
-        && u.roles.includes('dept_head')
-    )
-    : null;
-
-  const headBadgeHtml = activeDept
-    ? `
-      <div class="sidebar-dept-head-badge">
-        <span class="sidebar-dept-head-label">Зав. кафедрой</span>
-        <span class="sidebar-dept-head-name">${activeHead ? escapeHtml(activeHead.full_name) : 'Не назначен'}</span>
-      </div>
-    `
-    : '';
-
-  container.innerHTML = allBtnHtml + deptBtnsHtml + headBadgeHtml;
 }
 
 async function refreshWorkspaceData(notify = false, silent = false) {
@@ -584,7 +517,7 @@ async function refreshWorkspaceData(notify = false, silent = false) {
     const freshUser = data.user || appState.user;
     const freshEvents = Array.isArray(data.events) ? data.events : [];
     const freshUsers = Array.isArray(data.users) ? data.users : [];
-    const freshClasses = Array.isArray(data.classes) ? data.classes : [];
+    const freshClasses = ensureDefaultClasses(Array.isArray(data.classes) ? data.classes : []);
     const freshHolidays = Array.isArray(data.holidays) ? data.holidays : [];
 
     const token = getSessionToken();
