@@ -861,6 +861,11 @@ function handleBulkCreateUsers(payload) {
       nextNum += 1;
       createdIds.push(userId);
 
+      const rawStatus = String(item.status || '').trim().toLowerCase();
+      const userStatus = (rawStatus === 'blocked' || rawStatus === 'заблокирован')
+        ? 'Blocked'
+        : ((rawStatus === 'archived' || rawStatus === 'архив') ? 'Archived' : 'Active');
+
       rowsToInsert.push([
         userId,
         fullName,
@@ -869,7 +874,7 @@ function handleBulkCreateUsers(payload) {
         login,
         hashPin(pin, salt),
         roleRes.roles.join(','),
-        'Active',
+        userStatus,
         0,
         ''
       ].map(sanitizeForSheet));

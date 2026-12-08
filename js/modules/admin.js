@@ -1827,27 +1827,84 @@ function handleDownloadDirectoryTemplate() {
   }
 
   const usersSheetRows = [
-    ['ФИО', 'Логин', 'Кафедра', 'Звено (Младшая школа / Старшая школа / Оба звена)', 'Роль (teacher / dept_head / org_admin / director / admin)', 'PIN-код'],
-    ['Иванова Мария Петровна', 'm.ivanova', 'Филология', 'Старшая школа', 'teacher', '1234'],
-    ['Ахмедова Дилноза Рустамовна', 'd.akhmedova', 'Начальные классы', 'Младшая школа', 'teacher', '5678']
+    ['ФИО сотрудника', 'Логин', 'Кафедра', 'Звено', 'Роль', 'Классное руководство', 'PIN-код', 'Статус'],
+    ['Гончарова Елена Викторовна', 'e.goncharova', 'Начальные классы', 'Младшая школа', 'Учитель', '0 «А»', '2824', 'Активен']
   ];
   const classesSheetRows = [
-    ['Название класса', 'Звено (Младшая школа / Старшая школа)'],
-    ['0 «А»', 'Младшая школа'],
-    ['1 «А»', 'Младшая школа'],
-    ['5 «Б»', 'Младшая школа'],
-    ['6 «А»', 'Старшая школа']
+    ['Класс', 'Звено'],
+    ['0 «А»', 'Младшая школа']
   ];
 
   const wb = window.XLSX.utils.book_new();
   const wsUsers = window.XLSX.utils.aoa_to_sheet(usersSheetRows);
-  wsUsers['!cols'] = [{ wch: 30 }, { wch: 16 }, { wch: 20 }, { wch: 24 }, { wch: 20 }, { wch: 12 }];
+  wsUsers['!cols'] = [
+    { wch: 30 }, { wch: 18 }, { wch: 24 }, { wch: 18 },
+    { wch: 36 }, { wch: 22 }, { wch: 12 }, { wch: 14 }
+  ];
   const wsClasses = window.XLSX.utils.aoa_to_sheet(classesSheetRows);
-  wsClasses['!cols'] = [{ wch: 20 }, { wch: 24 }];
+  wsClasses['!cols'] = [{ wch: 18 }, { wch: 22 }];
 
   window.XLSX.utils.book_append_sheet(wb, wsUsers, 'Сотрудники');
   window.XLSX.utils.book_append_sheet(wb, wsClasses, 'Классы');
   window.XLSX.writeFile(wb, 'NGS_Sotrudniki_i_Klassy.xlsx');
+}
+
+function translitRuToLat(str) {
+  const map = {
+    а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'zh', з: 'z',
+    и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r',
+    с: 's', т: 't', у: 'u', ф: 'f', х: 'kh', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'shch',
+    ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya'
+  };
+  return String(str || '')
+    .toLowerCase()
+    .split('')
+    .map((ch) => (map[ch] !== undefined ? map[ch] : ch))
+    .join('')
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function generateLoginFromFullName(fullName, usedLoginsSet) {
+  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+  const surname = translitRuToLat(parts[0] || 'user');
+  const firstInitial = parts[1] ? translitRuToLat(parts[1]).charAt(0) : '';
+  const base = firstInitial ? `${firstInitial}.${surname}` : (surname || 'user');
+
+  let candidate = base;
+  let counter = 2;
+  while (usedLoginsSet.has(candidate.toLowerCase())) {
+    candidate = `${base}${counter}`;
+    counter += 1;
+  }
+  usedLoginsSet.add(candidate.toLowerCase());
+  return candidate;
+}
+
+function normalizeImportedRole(rawRole) {
+  const val = String(rawRole || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!val || val === 'учитель' || val === 'teacher') return 'teacher';
+  if (val.includes('заведующ') || val.includes('зав.') || val.includes('зав ') || val === 'dept_head') return 'dept_head';
+  if (val.includes('зам') || val.includes('организацион') || val === 'org_admin') return 'org_admin';
+  if (val === 'директор' || val === 'director') return 'director';
+  if (val === 'админ' || val === 'администратор' || val === 'admin') return 'admin';
+  if (val === 'мониторинг' || val === 'monitor' || val === 'monitoring') return 'monitor';
+  return val;
+}
+
+function normalizeExcelHeader(h) {
+  return String(h || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function findHeaderIndex(headers, aliases, fallbackIndex = -1) {
+  for (let i = 0; i < headers.length; i++) {
+    const h = headers[i];
+    if (aliases.includes(h)) return i;
+  }
+  for (let i = 0; i < headers.length; i++) {
+    const h = headers[i];
+    if (aliases.some((alias) => h.startsWith(alias))) return i;
+  }
+  return fallbackIndex;
 }
 
 async function handleDirectoryExcelSelected(e) {
@@ -1862,31 +1919,85 @@ async function handleDirectoryExcelSelected(e) {
     const wb = window.XLSX.read(buf, { type: 'array' });
 
     const parsedUsers = [];
-    if (wb.SheetNames.includes('Сотрудники')) {
-      const rows = window.XLSX.utils.sheet_to_json(wb.Sheets['Сотрудники'], { header: 1, defval: '' });
-      for (let i = 1; i < rows.length; i++) {
-        const r = rows[i];
-        const fullName = String(r[0] || '').trim();
-        const login = String(r[1] || '').trim();
-        const department = String(r[2] || 'Общая').trim();
-        const stage = String(r[3] || 'Младшая школа').trim();
-        const role = String(r[4] || 'teacher').trim().toLowerCase();
-        const pin = String(r[5] || '').trim();
-        if (fullName && login && pin) {
-          parsedUsers.push({ fullName, login, department, stage, role, pin });
+    const usedLogins = new Set(
+      adminState.users.map((u) => String(u.login || '').trim().toLowerCase()).filter(Boolean)
+    );
+
+    const staffSheetName = wb.SheetNames.find((n) => n.trim().toLowerCase() === 'сотрудники') || wb.SheetNames[0];
+    if (staffSheetName && wb.Sheets[staffSheetName]) {
+      const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[staffSheetName], { header: 1, defval: '' });
+      if (rows.length > 0) {
+        const headers = rows[0].map(normalizeExcelHeader);
+        const fullNameIdx = findHeaderIndex(headers, ['фио сотрудника', 'фио', 'full_name', 'fullname', 'сотрудник'], 0);
+        const loginIdx = findHeaderIndex(headers, ['логин', 'login'], 1);
+        const deptIdx = findHeaderIndex(headers, ['кафедра', 'department'], 2);
+        const stageIdx = findHeaderIndex(headers, ['звено', 'level', 'stage'], 3);
+        const roleIdx = findHeaderIndex(headers, ['роль', 'role'], 4);
+        const homeroomIdx = findHeaderIndex(headers, ['классное руководство', 'класс', 'homeroom_class', 'homeroom'], 5);
+        const pinIdx = findHeaderIndex(headers, ['pin-код', 'pin', 'pin_code', 'пин-код', 'пин'], 6);
+        const statusIdx = findHeaderIndex(headers, ['статус', 'status'], 7);
+
+        for (let i = 1; i < rows.length; i++) {
+          const r = rows[i];
+          if (!Array.isArray(r)) continue;
+
+          const fullName = String(r[fullNameIdx] || '').trim();
+          if (!fullName) continue;
+
+          let login = loginIdx !== -1 ? String(r[loginIdx] || '').trim() : '';
+          if (!login) {
+            login = generateLoginFromFullName(fullName, usedLogins);
+          } else {
+            usedLogins.add(login.toLowerCase());
+          }
+
+          const department = (deptIdx !== -1 ? String(r[deptIdx] || '').trim() : '') || 'Общая';
+          const stage = (stageIdx !== -1 ? String(r[stageIdx] || '').trim() : '') || 'Оба звена';
+          const role = normalizeImportedRole(roleIdx !== -1 ? r[roleIdx] : 'teacher');
+          const homeroomClass = homeroomIdx !== -1 ? String(r[homeroomIdx] || '').trim() : '';
+
+          let pin = pinIdx !== -1 ? String(r[pinIdx] ?? '').trim().replace(/\s+/g, '') : '';
+          if (!pin) {
+            pin = String(Math.floor(1000 + Math.random() * 9000));
+          } else if (/^\d+$/.test(pin) && pin.length < 4) {
+            pin = pin.padStart(4, '0');
+          }
+
+          const status = (statusIdx !== -1 ? String(r[statusIdx] || '').trim() : '') || 'Активен';
+
+          parsedUsers.push({
+            fullName,
+            login,
+            department,
+            stage,
+            role,
+            homeroomClass,
+            pin,
+            status
+          });
         }
       }
     }
 
     const parsedClasses = [];
-    if (wb.SheetNames.includes('Классы')) {
-      const rows = window.XLSX.utils.sheet_to_json(wb.Sheets['Классы'], { header: 1, defval: '' });
-      for (let i = 1; i < rows.length; i++) {
-        const r = rows[i];
-        const name = String(r[0] || '').trim();
-        const stage = String(r[1] || '').trim();
-        if (name && (stage === 'Младшая школа' || stage === 'Старшая школа')) {
-          parsedClasses.push({ name, stage });
+    const classesSheetName = wb.SheetNames.find((n) => n.trim().toLowerCase() === 'классы');
+    if (classesSheetName && wb.Sheets[classesSheetName]) {
+      const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[classesSheetName], { header: 1, defval: '' });
+      if (rows.length > 0) {
+        const headers = rows[0].map(normalizeExcelHeader);
+        const nameIdx = findHeaderIndex(headers, ['класс', 'название класса', 'class', 'name'], 0);
+        const stageIdx = findHeaderIndex(headers, ['звено', 'level', 'stage'], 1);
+
+        for (let i = 1; i < rows.length; i++) {
+          const r = rows[i];
+          if (!Array.isArray(r)) continue;
+          const name = String(r[nameIdx] || '').trim();
+          if (!name) continue;
+          const rawStage = stageIdx !== -1 ? String(r[stageIdx] || '').trim() : '';
+          const stage = resolveStageByClassNameOrGrade(name, rawStage || 'Младшая школа');
+          if (stage === 'Младшая школа' || stage === 'Старшая школа') {
+            parsedClasses.push({ name, stage });
+          }
         }
       }
     }
