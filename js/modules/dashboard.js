@@ -23,6 +23,7 @@ import {
   ensureDefaultClasses,
   initCustomDropdowns,
   syncCustomDropdown,
+  triggerHeadShake,
   renderIcons,
   showToast
 } from './utils.js';
@@ -189,6 +190,12 @@ export function initDashboardModule(refreshCallback) {
       const detailTrigger = e.target.closest('[data-action="open-event-details"]');
       if (detailTrigger) {
         openEventDetailsModal(detailTrigger.getAttribute('data-event-id'));
+        return;
+      }
+
+      const sundayCell = e.target.closest('.cal-month-cell.is-sunday');
+      if (sundayCell) {
+        triggerHeadShake(sundayCell);
       }
     });
   }

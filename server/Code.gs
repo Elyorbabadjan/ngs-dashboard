@@ -16,7 +16,7 @@ const CONFIG = {
   LOGIN_FAIL_DELAY_MS: 1000,
   TIMEZONE: 'Asia/Tashkent',
   MIN_ADMIN_PIN_LENGTH: 6,
-  MIN_TEACHER_PIN_LENGTH: 4,
+  MIN_TEACHER_PIN_LENGTH: 6,
   MAX_PHOTO_COUNT: 10,
   MAX_PHOTO_BYTES: 2 * 1024 * 1024,
   ALLOWED_PHOTO_MIMES: ['image/jpeg', 'image/png', 'image/webp'],
@@ -53,7 +53,7 @@ const HIDDEN_SHEETS = [SHEETS.SESSIONS, SHEETS.AUDIT_LOG];
 const SHEET_HEADERS = {
   [SHEETS.USERS]: [
     'User_ID', 'Full_Name', 'Department', 'Stage', 'Login',
-    'PIN_Hash', 'Roles', 'Status', 'Failed_Attempts', 'Locked_Until'
+    'PIN_Hash', 'Roles', 'Status', 'Failed_Attempts', 'Locked_Until', 'PIN_Plain'
   ],
   [SHEETS.SESSIONS]: [
     'Token', 'User_ID', 'Created_At', 'Expires_At'
@@ -159,6 +159,8 @@ function doPost(e) {
         return jsonResponse(handleDeleteUser(payload));
       case 'resetUserPin':
         return jsonResponse(handleResetUserPin(payload));
+      case 'bulkUpgradeSixDigitPins':
+        return jsonResponse(handleBulkUpgradeSixDigitPins(payload));
       case 'setDepartmentHead':
         return jsonResponse(handleSetDepartmentHead(payload));
       case 'setHomeroomClass':
@@ -232,7 +234,7 @@ function handleLogin(payload) {
 
   try {
     const ss = getCoreSpreadsheet();
-    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+    const usersSheet = ensureSingleSheet(ss, SHEETS.USERS);
     const userRecord = findRecordByField(usersSheet, 'Login', login, true);
 
     if (!userRecord) {
@@ -385,7 +387,8 @@ function handleGetBootstrapData(payload) {
     }
   });
 
-  const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+  const isAdminUser = userRoles.indexOf('admin') !== -1;
+  const usersSheet = ensureSingleSheet(ss, SHEETS.USERS);
   const allUsersRaw = getAllRecords(usersSheet);
   const userDeptsById = {};
   const visibleUsers = allUsersRaw.map(function (u) {
@@ -403,6 +406,9 @@ function handleGetBootstrapData(payload) {
     };
     if (canViewLogins) {
       item.login = String(u.Login || '');
+    }
+    if (isAdminUser) {
+      item.pin_plain = String(u.PIN_Plain || '').trim();
     }
     return item;
   });
@@ -640,7 +646,7 @@ function handleAddUser(payload) {
 
   try {
     const ss = getCoreSpreadsheet();
-    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+    const usersSheet = ensureSingleSheet(ss, SHEETS.USERS);
 
     const existing = findRecordByField(usersSheet, 'Login', login, true);
     if (existing) {
@@ -662,7 +668,8 @@ function handleAddUser(payload) {
       rolesStr,
       'Active',
       0,
-      ''
+      '',
+      pin
     ]);
 
     writeAuditLog(
@@ -715,7 +722,7 @@ function handleUpdateUser(payload) {
 
   try {
     const ss = getCoreSpreadsheet();
-    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+    const usersSheet = ensureSingleSheet(ss, SHEETS.USERS);
     const targetRecord = findUserByIdOrLogin(usersSheet, identifier);
 
     if (!targetRecord) {
@@ -779,6 +786,7 @@ function handleUpdateUser(payload) {
       }
       const salt = getRequiredProperty(PROP_KEYS.SALT);
       updates.PIN_Hash = hashPin(newPin, salt);
+      updates.PIN_Plain = newPin;
       updates.Failed_Attempts = 0;
       updates.Locked_Until = '';
       isBlocking = true;
@@ -797,6 +805,7 @@ function handleUpdateUser(payload) {
 
     const safeUpdated = Object.assign({}, updates);
     if (safeUpdated.PIN_Hash) safeUpdated.PIN_Hash = '[UPDATED]';
+    if (safeUpdated.PIN_Plain) safeUpdated.PIN_Plain = '[UPDATED]';
 
     writeAuditLog(
       ss,
@@ -837,7 +846,7 @@ function handleBulkCreateUsers(payload) {
 
   try {
     const ss = getCoreSpreadsheet();
-    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+    const usersSheet = ensureSingleSheet(ss, SHEETS.USERS);
     const existingUsers = getAllRecords(usersSheet);
     const existingLogins = {};
     existingUsers.forEach(function (u) {
@@ -893,7 +902,8 @@ function handleBulkCreateUsers(payload) {
         roleRes.roles.join(','),
         userStatus,
         0,
-        ''
+        '',
+        pin
       ].map(sanitizeForSheet));
     }
 
@@ -943,7 +953,7 @@ function handleDeleteUser(payload) {
 
   try {
     const ss = getCoreSpreadsheet();
-    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+    const usersSheet = ensureSingleSheet(ss, SHEETS.USERS);
     const targetRecord = findUserByIdOrLogin(usersSheet, identifier);
     if (!targetRecord) {
       return { ok: false, code: 404, error: 'Сотрудник не найден.' };
@@ -1010,7 +1020,7 @@ function handleResetUserPin(payload) {
 
   try {
     const ss = getCoreSpreadsheet();
-    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+    const usersSheet = ensureSingleSheet(ss, SHEETS.USERS);
     const targetRecord = findUserByIdOrLogin(usersSheet, identifier);
 
     if (!targetRecord) {
@@ -1028,6 +1038,7 @@ function handleResetUserPin(payload) {
 
     updateRecordById(usersSheet, 'User_ID', targetUserId, {
       PIN_Hash: newPinHash,
+      PIN_Plain: newPin,
       Failed_Attempts: 0,
       Locked_Until: ''
     });
@@ -1878,7 +1889,7 @@ function createInitialAdmin(login, fullName, pin) {
 
   try {
     const ss = getCoreSpreadsheet();
-    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+    const usersSheet = ensureSingleSheet(ss, SHEETS.USERS);
     const existing = findRecordByField(usersSheet, 'Login', cleanLogin, true);
     if (existing) {
       throw new Error('Пользователь с логином "' + cleanLogin + '" уже существует.');
@@ -2396,14 +2407,11 @@ function normalizeAndValidateRoles(roleInput) {
  * @returns {{ok: boolean, error?: string}}
  */
 function validatePinForRoles(pin, roles) {
-  const hasPrivileged = roles.some(function (r) {
-    return CONFIG.PRIVILEGED_ROLES.indexOf(r) !== -1;
-  });
-  const minLen = hasPrivileged ? CONFIG.MIN_ADMIN_PIN_LENGTH : CONFIG.MIN_TEACHER_PIN_LENGTH;
-  if (String(pin).length < minLen) {
+  const cleanPin = String(pin || '').trim();
+  if (!/^\d{6}$/.test(cleanPin)) {
     return {
       ok: false,
-      error: 'Минимальная длина PIN для выбранной роли: ' + minLen + ' символов.'
+      error: 'PIN-код должен состоять строго из 6 цифр (100000–999999).'
     };
   }
   return { ok: true };
@@ -3470,7 +3478,7 @@ function handleSetDepartmentHead(payload) {
   lock.waitLock(CONFIG.LOCK_WAIT_MS);
   try {
     const ss = getCoreSpreadsheet();
-    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+    const usersSheet = ensureSingleSheet(ss, SHEETS.USERS);
     const values = usersSheet.getDataRange().getValues();
     if (values.length <= 1) {
       return { ok: false, code: 404, error: 'Список сотрудников пуст.' };
@@ -3577,6 +3585,73 @@ function handleSetHomeroomClass(payload) {
     );
 
     return { ok: true, code: 200, data: { user_id: userId, class_name: className } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Массово генерирует 6-значные PIN-коды для активных сотрудников,
+ * у которых ещё не сохранён 6-значный PIN_Plain (только admin).
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleBulkUpgradeSixDigitPins(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'bulkUpgradeSixDigitPins');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const salt = getRequiredProperty(PROP_KEYS.SALT);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+  try {
+    const ss = getCoreSpreadsheet();
+    const usersSheet = ensureSingleSheet(ss, SHEETS.USERS);
+    const values = usersSheet.getDataRange().getValues();
+    if (values.length <= 1) {
+      return { ok: true, code: 200, data: { updated_count: 0 } };
+    }
+
+    const headers = values[0].map(String);
+    const rolesIdx = headers.indexOf('Roles');
+    const statusIdx = headers.indexOf('Status');
+    const hashIdx = headers.indexOf('PIN_Hash');
+    const plainIdx = headers.indexOf('PIN_Plain');
+    const failedIdx = headers.indexOf('Failed_Attempts');
+    const lockedIdx = headers.indexOf('Locked_Until');
+
+    let updatedCount = 0;
+    for (let i = 1; i < values.length; i += 1) {
+      const rowStatus = String(values[i][statusIdx] || '').trim();
+      if (rowStatus !== 'Active') continue;
+
+      const rowRoles = parseRoles(values[i][rolesIdx]);
+      if (rowRoles.indexOf('admin') !== -1) continue;
+
+      const existingPlain = String(values[i][plainIdx] || '').trim();
+      if (/^\d{6}$/.test(existingPlain)) continue;
+
+      const newPin = String(Math.floor(100000 + Math.random() * 900000));
+      values[i][hashIdx] = hashPin(newPin, salt);
+      values[i][plainIdx] = sanitizeForSheet(newPin);
+      if (failedIdx !== -1) values[i][failedIdx] = 0;
+      if (lockedIdx !== -1) values[i][lockedIdx] = '';
+      updatedCount += 1;
+    }
+
+    if (updatedCount > 0) {
+      usersSheet.getRange(1, 1, values.length, headers.length).setValues(values);
+      writeAuditLog(
+        ss,
+        String(auth.user.User_ID),
+        'admin',
+        'BULK_PIN_6_UPGRADE',
+        'Обновлены 6-значные PIN-коды для сотрудников: ' + updatedCount
+      );
+    }
+
+    return { ok: true, code: 200, data: { updated_count: updatedCount } };
   } finally {
     lock.releaseLock();
   }

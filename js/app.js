@@ -44,6 +44,8 @@ import {
   ensureDefaultClasses,
   initCustomDropdowns,
   syncCustomDropdown,
+  triggerTactilePop,
+  triggerHeadShake,
   renderIcons,
   showToast
 } from './modules/utils.js';
@@ -201,6 +203,16 @@ async function bootstrapAuth() {
 
 function bindGlobalEvents() {
   document.addEventListener('click', async (e) => {
+    const tactileTarget = e.target.closest('.direction-pill, .dept-tab-pill, .seg-btn');
+    if (tactileTarget) {
+      triggerTactilePop(tactileTarget);
+    }
+
+    const deleteBtnTarget = e.target.closest('[data-action="delete-user"], [data-action="delete-event"], #editClassDeleteBtn');
+    if (deleteBtnTarget) {
+      triggerHeadShake(deleteBtnTarget);
+    }
+
     if (e.target.closest('[data-action="reload-app"]')) {
       window.location.reload();
       return;
@@ -306,6 +318,7 @@ async function handleLoginSubmit(e) {
       const msgEl = errorBox.querySelector('span');
       if (msgEl) msgEl.textContent = err.message || 'Ошибка авторизации.';
       errorBox.classList.remove('hidden');
+      triggerHeadShake(document.getElementById('loginForm') || errorBox);
     }
   } finally {
     if (submitBtn) {
@@ -544,22 +557,47 @@ function initThemeSwitcher() {
       return;
     }
 
+    const isCollapsing = current === 'dark' && nextTheme === 'light';
+    if (isCollapsing) {
+      document.documentElement.classList.add('theme-collapsing');
+    }
+
     const transition = document.startViewTransition(() => {
       applyTheme(nextTheme);
     });
 
     transition.ready.then(() => {
-      const clipStart = `circle(0px at ${x}px ${y}px)`;
-      const clipEnd = `circle(${maxRadius}px at ${x}px ${y}px)`;
-      document.documentElement.animate(
-        { clipPath: [clipStart, clipEnd] },
-        {
-          duration: 450,
-          easing: 'ease-in-out',
-          pseudoElement: '::view-transition-new(root)'
-        }
-      );
+      if (isCollapsing) {
+        const clipStart = `circle(${maxRadius}px at ${x}px ${y}px)`;
+        const clipEnd = `circle(0px at ${x}px ${y}px)`;
+        document.documentElement.animate(
+          { clipPath: [clipStart, clipEnd] },
+          {
+            duration: 450,
+            easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
+            pseudoElement: '::view-transition-old(root)',
+            fill: 'forwards'
+          }
+        );
+      } else {
+        const clipStart = `circle(0px at ${x}px ${y}px)`;
+        const clipEnd = `circle(${maxRadius}px at ${x}px ${y}px)`;
+        document.documentElement.animate(
+          { clipPath: [clipStart, clipEnd] },
+          {
+            duration: 450,
+            easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
+            pseudoElement: '::view-transition-new(root)'
+          }
+        );
+      }
     }).catch(() => {});
+
+    if (transition.finished) {
+      transition.finished.finally(() => {
+        document.documentElement.classList.remove('theme-collapsing');
+      });
+    }
   });
 }
 

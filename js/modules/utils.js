@@ -610,3 +610,25 @@ export function initCustomDropdowns(root = document) {
     }
   });
 }
+
+/**
+ * Запускает короткий пружинный отклик (tactile-pop) на элементе.
+ * @param {HTMLElement|null} el
+ */
+export function triggerTactilePop(el) {
+  if (!el) return;
+  el.classList.remove('tactile-pop');
+  void el.offsetWidth;
+  el.classList.add('tactile-pop');
+}
+
+/**
+ * Запускает короткую анимацию покачивания (head-shake) при ошибке или запрете.
+ * @param {HTMLElement|null} el
+ */
+export function triggerHeadShake(el) {
+  if (!el) return;
+  el.classList.remove('head-shake');
+  void el.offsetWidth;
+  el.classList.add('head-shake');
+}

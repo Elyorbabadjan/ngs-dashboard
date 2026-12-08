@@ -75,7 +75,7 @@
           <label for="pinInput">PIN-код</label>
           <div class="input-icon-wrap">
             <i data-lucide="key-round"></i>
-            <input id="pinInput" name="pin" type="password" inputmode="numeric" class="input input-with-eye" placeholder="Введите PIN-код" required autocomplete="current-password" />
+            <input id="pinInput" name="pin" type="password" inputmode="numeric" maxlength="6" class="input input-with-eye" placeholder="Введите 6-значный PIN-код" required autocomplete="current-password" />
             <button type="button" id="togglePinBtn" class="input-eye-btn" aria-label="Показать PIN-код" title="Показать PIN-код">
               <i data-lucide="eye"></i>
             </button>
@@ -596,16 +596,17 @@
           <div class="form-group">
             <label for="editUserDepartment">Кафедра</label>
             <select id="editUserDepartment" name="department" class="select" required>
-              <option value="Администрация">Администрация</option>
               <option value="Начальные классы">Начальные классы</option>
-              <option value="Филология">Филология</option>
-              <option value="Иностранные языки">Иностранные языки</option>
+              <option value="Филология (младшая школа)">Филология (младшая школа)</option>
+              <option value="Филология (старшая школа)">Филология (старшая школа)</option>
               <option value="Точные науки (младшая школа)">Точные науки (младшая школа)</option>
               <option value="Точные науки (старшая школа)">Точные науки (старшая школа)</option>
+              <option value="Иностранные языки">Иностранные языки</option>
               <option value="Естественные науки">Естественные науки</option>
               <option value="Информатика">Информатика</option>
               <option value="История и обществознание">История и обществознание</option>
               <option value="Физическая культура и эстетика">Физическая культура и эстетика</option>
+              <option value="Администрация">Администрация</option>
             </select>
           </div>
           <div class="form-group">
@@ -635,7 +636,7 @@
         </div>
         <div class="form-group">
           <label for="editUserNewPin">Новый PIN-код (оставьте пустым, если менять не нужно)</label>
-          <input id="editUserNewPin" name="newPin" type="password" inputmode="numeric" class="input" placeholder="Минимум 4 цифры (6 для рук. ролей)" />
+          <input id="editUserNewPin" name="newPin" type="password" inputmode="numeric" minlength="6" maxlength="6" class="input" placeholder="Строго 6 цифр" />
         </div>
         <div class="form-actions">
           <button type="button" class="btn btn-secondary" data-close-modal="editUserModal">Отмена</button>
@@ -843,9 +844,6 @@
     </div>
     <div id="pinPopoverBody" class="pin-popover-body"></div>
   </div>
-
-  <!-- ===== ПЕЧАТНЫЙ МАКЕТ КАРТОЧЕК ДОСТУПА (@media print) ===== -->
-  <div id="printAccessCardsArea" class="print-access-cards-area" aria-hidden="true"></div>
 
   <script type="module" src="js/app.js"></script>
 </body>
