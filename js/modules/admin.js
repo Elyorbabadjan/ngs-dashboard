@@ -266,6 +266,17 @@ export function initAdminModule(refreshCallback, subTabCallback = null) {
   bindModal('editClassModal', 'editClassForm', handleEditClassSubmit);
   bindModal('parallelClassModal', 'parallelClassForm', handleParallelClassSubmit);
 
+  document.getElementById('parallelNumber')?.addEventListener('input', (e) => {
+    const num = parseInt(e.target.value, 10);
+    const stageSelect = document.getElementById('parallelStage');
+    if (!stageSelect || isNaN(num)) return;
+    if (num >= 1 && num <= 5) {
+      stageSelect.value = 'Младшая школа';
+    } else if (num >= 6 && num <= 11) {
+      stageSelect.value = 'Старшая школа';
+    }
+  });
+
   document.getElementById('editClassDeleteBtn')?.addEventListener('click', async () => {
     const classId = document.getElementById('editClassId')?.value || '';
     if (!classId) return;
@@ -887,9 +898,19 @@ function renderUsersListOnly() {
   renderIcons();
 }
 
+function resolveStageByClassNameOrGrade(nameOrGrade, fallbackStage = 'Младшая школа') {
+  const m = String(nameOrGrade || '').trim().match(/^(\d+)/);
+  if (m) {
+    const num = parseInt(m[1], 10);
+    if (num >= 1 && num <= 5) return 'Младшая школа';
+    if (num >= 6 && num <= 11) return 'Старшая школа';
+  }
+  return fallbackStage || 'Младшая школа';
+}
+
 function renderClassesSubTabHtml() {
-  const juniorClasses = adminState.classes.filter((c) => c.stage === 'Младшая школа');
-  const seniorClasses = adminState.classes.filter((c) => c.stage === 'Старшая школа');
+  const juniorClasses = adminState.classes.filter((c) => resolveStageByClassNameOrGrade(c.name, c.stage) === 'Младшая школа');
+  const seniorClasses = adminState.classes.filter((c) => resolveStageByClassNameOrGrade(c.name, c.stage) === 'Старшая школа');
 
   const renderGroup = (title, items) => {
     if (items.length === 0) {
@@ -1723,7 +1744,7 @@ async function handleEditClassSubmit(form) {
 async function handleParallelClassSubmit(form) {
   const fd = new FormData(form);
   const grade = String(fd.get('grade') || '').trim();
-  const stage = String(fd.get('stage') || '').trim();
+  const stage = resolveStageByClassNameOrGrade(grade, String(fd.get('stage') || '').trim());
   const letters = fd.getAll('letters').map((l) => String(l).trim()).filter(Boolean);
 
   if (!grade || letters.length === 0) {
@@ -1791,7 +1812,8 @@ function handleDownloadDirectoryTemplate() {
   const classesSheetRows = [
     ['Название класса', 'Звено (Младшая школа / Старшая школа)'],
     ['1 «А»', 'Младшая школа'],
-    ['5 «Б»', 'Старшая школа']
+    ['5 «Б»', 'Младшая школа'],
+    ['6 «А»', 'Старшая школа']
   ];
 
   const wb = window.XLSX.utils.book_new();

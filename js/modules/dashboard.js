@@ -25,6 +25,7 @@ import {
 } from './utils.js';
 
 const EVENTS_CACHE_PREFIX = 'ngs_cache_events_';
+const HOLIDAYS_CACHE_PREFIX = 'ngs_cache_holidays_';
 const WEEKDAY_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 const WEEKDAY_FULL = [
   'Воскресенье', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'
@@ -53,10 +54,22 @@ export function saveCachedEvents(userId, events) {
   setLocalCache(EVENTS_CACHE_PREFIX + userId, events);
 }
 
+export function getCachedHolidays(userId) {
+  if (!userId) return null;
+  const parsed = getLocalCache(HOLIDAYS_CACHE_PREFIX + userId);
+  return Array.isArray(parsed) ? parsed : null;
+}
+
+export function saveCachedHolidays(userId, holidays) {
+  if (!userId || !Array.isArray(holidays)) return;
+  setLocalCache(HOLIDAYS_CACHE_PREFIX + userId, holidays);
+}
+
 let state = {
   events: [],
   usersMap: {},
   classes: [],
+  holidays: [],
   activeRole: 'teacher',
   currentUser: null,
   activeNav: 'overview',
@@ -123,6 +136,26 @@ export function initDashboardModule(refreshCallback) {
 
       if (e.target.closest('[data-action="open-create-class-event"]')) {
         openCreateClassEventModal();
+        return;
+      }
+
+      const quickCreateBtn = e.target.closest('[data-action="quick-create-event"]');
+      if (quickCreateBtn) {
+        e.stopPropagation();
+        const dateStr = quickCreateBtn.getAttribute('data-date') || '';
+        const holiday = getHolidayByDate(dateStr);
+        if (holiday) {
+          showToast(`Дата ${dateStr} отмечена как выходной («${holiday.title}»).`, 'warning');
+          return;
+        }
+        openCreateClassEventModal(dateStr);
+        return;
+      }
+
+      const holidayBtn = e.target.closest('[data-action="open-holiday-modal"]');
+      if (holidayBtn) {
+        e.stopPropagation();
+        openHolidayModal(holidayBtn.getAttribute('data-date') || '');
         return;
       }
 
@@ -305,6 +338,24 @@ export function initDashboardModule(refreshCallback) {
 
   const photoForm = document.getElementById('photoUploadForm');
   if (photoForm) photoForm.addEventListener('submit', handlePhotoUploadSubmit);
+
+  // Модалка управления выходным днём (только для admin)
+  const holidayModal = document.getElementById('holidayModal');
+  if (holidayModal) {
+    holidayModal.addEventListener('click', (e) => {
+      if (e.target === holidayModal || e.target.closest('[data-close-modal="holidayModal"]')) {
+        holidayModal.classList.add('hidden');
+      }
+    });
+  }
+  const holidayForm = document.getElementById('holidayForm');
+  if (holidayForm) {
+    holidayForm.addEventListener('submit', handleHolidaySave);
+  }
+  const holidayRemoveBtn = document.getElementById('holidayRemoveBtn');
+  if (holidayRemoveBtn) {
+    holidayRemoveBtn.addEventListener('click', handleHolidayRemove);
+  }
 }
 
 export function applyExternalFilters(patch) {
@@ -314,20 +365,21 @@ export function applyExternalFilters(patch) {
   if (patch.department !== undefined) {
     state.filters.department = String(patch.department || '');
   }
-  renderDashboard(state.events, state.activeRole, state.usersMap, state.currentUser, state.activeNav, state.classes);
+  renderDashboard(state.events, state.activeRole, state.usersMap, state.currentUser, state.activeNav, state.classes, state.holidays);
 }
 
 export function getActiveDepartmentFilter() {
   return state.filters.department;
 }
 
-export function renderDashboard(events, activeRole, usersMap = {}, currentUser = null, activeNav = 'overview', classes = []) {
+export function renderDashboard(events, activeRole, usersMap = {}, currentUser = null, activeNav = 'overview', classes = [], holidays = []) {
   state.events = Array.isArray(events) ? events : [];
   state.activeRole = activeRole;
   state.usersMap = usersMap;
   state.currentUser = currentUser;
   state.activeNav = activeNav;
   state.classes = Array.isArray(classes) ? classes : [];
+  state.holidays = Array.isArray(holidays) ? holidays : [];
 
   if (activeNav === 'overview') {
     renderOverviewTab();
@@ -1027,9 +1079,39 @@ function handleCalendarNavigation(direction) {
   renderIcons();
 }
 
+function getHolidayByDate(iso) {
+  if (!iso || !Array.isArray(state.holidays)) return null;
+  return state.holidays.find((h) => String(h.date || '').trim() === iso) || null;
+}
+
+function renderCellHoverAction(iso, isSunday, holiday) {
+  if (state.activeRole === 'admin') {
+    const label = holiday ? 'Выходной' : 'Выходной';
+    return `
+      <button type="button" class="cal-cell-action cal-cell-action-holiday ${holiday ? 'is-active' : ''}"
+        data-action="open-holiday-modal" data-date="${escapeHtml(iso)}"
+        title="${holiday ? 'Изменить или отменить выходной' : 'Назначить выходной день'}">
+        <i data-lucide="flag"></i>
+        <span>${label}</span>
+      </button>
+    `;
+  }
+  if (!isSunday && !holiday) {
+    return `
+      <button type="button" class="cal-cell-action cal-cell-action-add"
+        data-action="quick-create-event" data-date="${escapeHtml(iso)}"
+        title="Добавить мероприятие на ${escapeHtml(formatDateRu(iso))}" aria-label="Добавить мероприятие">
+        <i data-lucide="plus"></i>
+      </button>
+    `;
+  }
+  return '';
+}
+
 function renderWeekGrid(occByDate, todayIso) {
   const monday = getMonday(state.anchorDate);
   const colsHtml = [];
+  const isAdmin = state.activeRole === 'admin';
 
   for (let i = 0; i < 6; i++) {
     const dayDate = new Date(monday.getTime());
@@ -1037,17 +1119,20 @@ function renderWeekGrid(occByDate, todayIso) {
     const iso = toIsoDate(dayDate);
     const dayOccs = occByDate[iso] || [];
     const isToday = iso === todayIso;
+    const holiday = getHolidayByDate(iso);
 
     colsHtml.push(`
-      <div class="cal-day-col ${isToday ? 'is-today' : ''}">
+      <div class="cal-day-col ${isToday ? 'is-today' : ''} ${holiday ? 'is-holiday' : ''}">
         <div class="cal-day-head">
-          <span class="cal-day-name">${WEEKDAY_SHORT[i]}</span>
-          <span class="cal-day-num">${dayDate.getDate()} ${MONTH_NAMES_GEN[dayDate.getMonth()]}</span>
+          <div class="cal-day-head-info">
+            <span class="cal-day-name">${WEEKDAY_SHORT[i]}</span>
+            <span class="cal-day-num">${dayDate.getDate()} ${MONTH_NAMES_GEN[dayDate.getMonth()]}</span>
+          </div>
+          ${renderCellHoverAction(iso, false, holiday)}
         </div>
         <div class="cal-day-body">
-          ${dayOccs.length === 0
-            ? '<div class="cal-day-empty">Нет событий</div>'
-            : dayOccs.map((occ) => renderCalendarOccCard(occ)).join('')}
+          ${holiday ? `<div class="cal-holiday-badge" title="${escapeHtml(holiday.title)}"><i data-lucide="flag"></i><span>Выходной: ${escapeHtml(holiday.title)}</span></div>` : ''}
+          ${dayOccs.map((occ) => renderCalendarOccCard(occ)).join('')}
         </div>
       </div>
     `);
@@ -1072,11 +1157,17 @@ function renderMonthGrid(occByDate, todayIso) {
     const iso = toIsoDate(cursor);
     const isOutside = cursor.getMonth() !== month;
     const isToday = iso === todayIso;
+    const isSunday = cursor.getDay() === 0;
+    const holiday = getHolidayByDate(iso);
     const dayOccs = occByDate[iso] || [];
 
     cellsHtml.push(`
-      <div class="cal-month-cell ${isOutside ? 'is-outside' : ''} ${isToday ? 'is-today' : ''}">
-        <div class="cal-month-date">${cursor.getDate()}</div>
+      <div class="cal-month-cell ${isOutside ? 'is-outside' : ''} ${isToday ? 'is-today' : ''} ${isSunday ? 'is-sunday' : ''} ${holiday ? 'is-holiday' : ''}">
+        <div class="cal-month-head">
+          <div class="cal-month-date">${cursor.getDate()}</div>
+          ${!isOutside ? renderCellHoverAction(iso, isSunday, holiday) : ''}
+        </div>
+        ${holiday ? `<div class="cal-holiday-badge cal-holiday-badge-sm" title="${escapeHtml(holiday.title)}">Выходной: ${escapeHtml(holiday.title)}</div>` : ''}
         ${dayOccs.map((occ) => renderCalendarOccCard(occ)).join('')}
       </div>
     `);
@@ -1085,7 +1176,7 @@ function renderMonthGrid(occByDate, todayIso) {
 
   return `
     <div class="calendar-month-weekdays">
-      ${WEEKDAY_SHORT.map((d) => `<div class="calendar-month-weekday">${d}</div>`).join('')}
+      ${WEEKDAY_SHORT.map((d, idx) => `<div class="calendar-month-weekday ${idx === 6 ? 'is-sunday' : ''}">${d}</div>`).join('')}
     </div>
     <div class="calendar-month-grid">${cellsHtml.join('')}</div>
   `;
@@ -1094,33 +1185,19 @@ function renderMonthGrid(occByDate, todayIso) {
 function renderCalendarOccCard(occ) {
   const ev = occ.event;
   const cat = normalizeCategory(ev.category);
-  const statusKind = getStatusKind(ev);
-  const isAssistant = isUserAssistantForEvent(ev);
-  const metaParts = [ev.class_name || getCategoryLabel(cat)];
-  if (ev.responsible_id) {
-    metaParts.push(resolveResponsibleName(ev.responsible_id));
-  }
-
-  let tagHtml = '';
-  if (cat === 'school') {
-    tagHtml = '<span class="badge badge-priority" style="font-size: 0.68rem; padding: 1px 6px;">Приоритет</span>';
-  } else if (occ.occType === 'prep') {
-    const stepDone = Boolean(occ.prepStep && occ.prepStep.done);
-    tagHtml = `<span class="badge ${stepDone ? 'badge-done' : 'badge-progress'}" style="font-size: 0.68rem; padding: 1px 6px;">${stepDone ? 'Этап готов' : 'Подготовка'}</span>`;
-  } else if (occ.occType === 'final') {
-    tagHtml = '<span class="badge badge-deadline" style="font-size: 0.68rem; padding: 1px 6px;">Сдача проекта</span>';
-  } else if (isAssistant) {
-    tagHtml = '<span class="badge badge-assistant" style="font-size: 0.68rem; padding: 1px 6px;">Помощник</span>';
-  }
+  const done = isEventDone(ev.status);
+  const statusText = done ? 'Выполнено' : 'Запланировано';
+  const badgeText = ev.class_name ? ev.class_name : getCategoryLabel(cat);
+  const teacherName = ev.responsible_id ? resolveResponsibleName(ev.responsible_id) : '';
 
   return `
-    <div role="button" tabindex="0" class="cal-event-card status-${statusKind}" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
+    <div role="button" tabindex="0" class="cal-event-card cat-${escapeHtml(cat)}" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
       <div class="cal-event-top">
-        <span class="cal-event-title">${escapeHtml(ev.short_title)}</span>
-        <span class="cal-status-dot status-${statusKind}"></span>
+        <span class="cal-class-badge">${escapeHtml(badgeText)}</span>
+        <span class="cal-mini-status ${done ? 'is-done' : 'is-planned'}">${statusText}</span>
       </div>
-      ${tagHtml ? `<div>${tagHtml}</div>` : ''}
-      <div class="cal-event-meta">${escapeHtml(metaParts.filter(Boolean).join(' • '))}</div>
+      <div class="cal-event-title">${escapeHtml(ev.short_title)}</div>
+      ${teacherName ? `<div class="cal-event-meta">${escapeHtml(teacherName)}</div>` : ''}
     </div>
   `;
 }
@@ -1159,7 +1236,7 @@ function getWeekPeriodLabel(anchor) {
 
 // === Создание классного мероприятия учителем (с проверкой блокировки дат) ===
 
-function openCreateClassEventModal() {
+function openCreateClassEventModal(presetDate = '') {
   const modal = document.getElementById('createClassEventModal');
   if (!modal) return;
 
@@ -1195,7 +1272,7 @@ function openCreateClassEventModal() {
 
   document.getElementById('clsEvAssistantWrap')?.classList.add('hidden');
   document.getElementById('clsEvTitle').value = '';
-  document.getElementById('clsEvDate').value = toIsoDate(new Date());
+  document.getElementById('clsEvDate').value = presetDate || toIsoDate(new Date());
   validateClassEventDateLock();
 
   modal.classList.remove('hidden');
@@ -1209,11 +1286,18 @@ function validateClassEventDateLock() {
   const classStage = selectedOption ? selectedOption.getAttribute('data-stage') : state.currentUser?.stage;
   const targetScope = normalizeScope(classStage);
 
+  const holiday = getHolidayByDate(dateVal);
   const conflict = findBlockingSchoolEvent(state.events, dateVal, targetScope);
   const warnBox = document.getElementById('clsEvDateWarning');
   const submitBtn = document.getElementById('clsEvSubmitBtn');
 
-  if (conflict) {
+  if (holiday) {
+    if (warnBox) {
+      warnBox.querySelector('span').textContent = `Дата ${dateVal} отмечена как выходной («${holiday.title}»). Создание мероприятий заблокировано.`;
+      warnBox.classList.remove('hidden');
+    }
+    if (submitBtn) submitBtn.disabled = true;
+  } else if (conflict) {
     if (warnBox) {
       warnBox.querySelector('span').textContent = `Эта дата занята общешкольным мероприятием «${conflict.short_title}». Выберите другую дату.`;
       warnBox.classList.remove('hidden');
@@ -1222,6 +1306,60 @@ function validateClassEventDateLock() {
   } else {
     if (warnBox) warnBox.classList.add('hidden');
     if (submitBtn) submitBtn.disabled = false;
+  }
+}
+
+function openHolidayModal(dateIso) {
+  const modal = document.getElementById('holidayModal');
+  if (!modal || !dateIso) return;
+  const existing = getHolidayByDate(dateIso);
+
+  document.getElementById('holidayDateInput').value = dateIso;
+  document.getElementById('holidayModalDateLabel').textContent = formatDateRu(dateIso);
+  document.getElementById('holidayTitleInput').value = existing ? existing.title : '';
+  document.getElementById('holidayModalTitle').textContent = existing ? 'Выходной день' : 'Назначить выходной день';
+
+  const saveBtn = document.getElementById('holidaySaveBtn');
+  if (saveBtn) {
+    const spanEl = saveBtn.querySelector('span');
+    if (spanEl) spanEl.textContent = existing ? 'Сохранить изменения' : 'Назначить выходным';
+  }
+  const removeBtn = document.getElementById('holidayRemoveBtn');
+  if (removeBtn) {
+    removeBtn.classList.toggle('hidden', !existing);
+  }
+
+  modal.classList.remove('hidden');
+  renderIcons();
+}
+
+async function handleHolidaySave(e) {
+  e.preventDefault();
+  const dateIso = document.getElementById('holidayDateInput')?.value || '';
+  const title = document.getElementById('holidayTitleInput')?.value.trim() || '';
+  if (!dateIso || !title) return;
+
+  try {
+    await apiRequest('setHoliday', { date: dateIso, title });
+    document.getElementById('holidayModal')?.classList.add('hidden');
+    showToast(`Выходной день ${formatDateRu(dateIso)} сохранён.`, 'success');
+    if (onDataUpdated) await onDataUpdated();
+  } catch (err) {
+    showToast(err.message || 'Не удалось сохранить выходной день.', 'error');
+  }
+}
+
+async function handleHolidayRemove() {
+  const dateIso = document.getElementById('holidayDateInput')?.value || '';
+  if (!dateIso) return;
+
+  try {
+    await apiRequest('removeHoliday', { date: dateIso });
+    document.getElementById('holidayModal')?.classList.add('hidden');
+    showToast(`Выходной день ${formatDateRu(dateIso)} отменён.`, 'success');
+    if (onDataUpdated) await onDataUpdated();
+  } catch (err) {
+    showToast(err.message || 'Не удалось отменить выходной день.', 'error');
   }
 }
 

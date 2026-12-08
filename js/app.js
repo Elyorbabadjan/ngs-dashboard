@@ -20,6 +20,8 @@ import {
   renderDashboard,
   getCachedEvents,
   saveCachedEvents,
+  getCachedHolidays,
+  saveCachedHolidays,
   applyExternalFilters,
   getActiveDepartmentFilter
 } from './modules/dashboard.js';
@@ -56,6 +58,7 @@ const appState = {
   events: [],
   users: [],
   classes: [],
+  holidays: [],
   hasRenderedData: false,
   lastSyncAt: 0,
   syncInFlight: false
@@ -336,18 +339,21 @@ async function enterApplication(user, isBootstrap) {
   const cachedEvents = getCachedEvents(user.user_id);
   const cachedUsers = getCachedUsers(user.user_id);
   const cachedClasses = getCachedClasses(user.user_id);
+  const cachedHolidays = getCachedHolidays(user.user_id);
   const hasCache = Array.isArray(cachedEvents);
 
   if (hasCache) {
     appState.events = cachedEvents;
     appState.users = Array.isArray(cachedUsers) ? cachedUsers : [];
     appState.classes = Array.isArray(cachedClasses) ? cachedClasses : [];
+    appState.holidays = Array.isArray(cachedHolidays) ? cachedHolidays : [];
     appState.hasRenderedData = true;
     renderWorkspaceViews();
   } else {
     appState.events = [];
     appState.users = [];
     appState.classes = [];
+    appState.holidays = [];
     appState.hasRenderedData = false;
   }
 
@@ -479,7 +485,15 @@ function renderWorkspaceViews() {
   updateReportsCounter();
   renderSidebarDepartments();
 
-  renderDashboard(appState.events, appState.activeRole, usersMap, appState.user, appState.activeNav, appState.classes);
+  renderDashboard(
+    appState.events,
+    appState.activeRole,
+    usersMap,
+    appState.user,
+    appState.activeNav,
+    appState.classes,
+    appState.holidays
+  );
   if (appState.activeRole === 'admin' || appState.activeRole === 'org_admin') {
     renderAdminPanels(appState.events, appState.users, appState.classes, appState.activeRole);
   }
@@ -553,6 +567,7 @@ async function refreshWorkspaceData(notify = false, silent = false) {
     const freshEvents = Array.isArray(data.events) ? data.events : [];
     const freshUsers = Array.isArray(data.users) ? data.users : [];
     const freshClasses = Array.isArray(data.classes) ? data.classes : [];
+    const freshHolidays = Array.isArray(data.holidays) ? data.holidays : [];
 
     const token = getSessionToken();
     if (token && freshUser) {
@@ -563,15 +578,18 @@ async function refreshWorkspaceData(notify = false, silent = false) {
     const eventsChanged = JSON.stringify(freshEvents) !== JSON.stringify(appState.events);
     const usersChanged = JSON.stringify(freshUsers) !== JSON.stringify(appState.users);
     const classesChanged = JSON.stringify(freshClasses) !== JSON.stringify(appState.classes);
+    const holidaysChanged = JSON.stringify(freshHolidays) !== JSON.stringify(appState.holidays);
 
     appState.user = freshUser;
     appState.events = freshEvents;
     appState.users = freshUsers;
     appState.classes = freshClasses;
+    appState.holidays = freshHolidays;
 
     saveCachedEvents(freshUser.user_id, freshEvents);
     saveCachedUsers(freshUser.user_id, freshUsers);
     saveCachedClasses(freshUser.user_id, freshClasses);
+    saveCachedHolidays(freshUser.user_id, freshHolidays);
 
     if (userChanged) {
       const roles = Array.isArray(freshUser.roles) && freshUser.roles.length > 0 ? freshUser.roles : ['teacher'];
@@ -582,7 +600,7 @@ async function refreshWorkspaceData(notify = false, silent = false) {
       renderNavigationAndTabs();
     }
 
-    if (!appState.hasRenderedData || eventsChanged || usersChanged || classesChanged || userChanged) {
+    if (!appState.hasRenderedData || eventsChanged || usersChanged || classesChanged || holidaysChanged || userChanged) {
       appState.hasRenderedData = true;
       renderWorkspaceViews();
     }

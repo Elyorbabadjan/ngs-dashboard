@@ -43,7 +43,8 @@ const SHEETS = {
   EVENTS_PLAN: 'Events_Plan',
   PHOTO_REPORTS: 'Photo_Reports',
   AUDIT_LOG: 'Audit_Log',
-  CLASSES: 'Classes'
+  CLASSES: 'Classes',
+  HOLIDAYS: 'Holidays'
 };
 
 const HIDDEN_SHEETS = [SHEETS.SESSIONS, SHEETS.AUDIT_LOG];
@@ -72,6 +73,9 @@ const SHEET_HEADERS = {
   ],
   [SHEETS.CLASSES]: [
     'Class_ID', 'Name', 'Stage'
+  ],
+  [SHEETS.HOLIDAYS]: [
+    'Date', 'Title', 'Created_By'
   ]
 };
 
@@ -179,6 +183,12 @@ function doPost(e) {
         return jsonResponse(handleUpdateClass(payload));
       case 'deleteClass':
         return jsonResponse(handleDeleteClass(payload));
+      case 'getHolidays':
+        return jsonResponse(handleGetHolidays(payload));
+      case 'setHoliday':
+        return jsonResponse(handleSetHoliday(payload));
+      case 'removeHoliday':
+        return jsonResponse(handleRemoveHoliday(payload));
       case 'resetServerCache':
         return jsonResponse(handleResetServerCache(payload));
       default:
@@ -383,6 +393,12 @@ function handleGetBootstrapData(payload) {
   const classesSheet = ensureSingleSheet(ss, SHEETS.CLASSES);
   const visibleClasses = getAllRecords(classesSheet).map(formatClassRecord);
 
+  // Пользовательские выходные и праздничные дни
+  const holidaysSheet = ensureSingleSheet(ss, SHEETS.HOLIDAYS);
+  const visibleHolidays = getAllRecords(holidaysSheet)
+    .map(formatHolidayRecord)
+    .filter(function (h) { return !!h.date; });
+
   return {
     ok: true,
     code: 200,
@@ -391,7 +407,8 @@ function handleGetBootstrapData(payload) {
       user: formatPublicUser(user),
       events: visibleEvents,
       users: visibleUsers,
-      classes: visibleClasses
+      classes: visibleClasses,
+      holidays: visibleHolidays
     }
   };
 }
@@ -1072,10 +1089,19 @@ function handleAddEvent(payload) {
     const allEvents = getAllRecords(eventsSheet).map(formatEventRecord);
 
     const projectType = cat === 'project' ? (String(input.project_type || 'short').trim() === 'long' ? 'long' : 'short') : '';
+    const targetDate = String(input.date || input.start_date || input.due_date || '').trim();
+    const holidayConflict = findHolidayByDate(ss, targetDate);
+    if (holidayConflict) {
+      return {
+        ok: false,
+        code: 409,
+        error: 'Дата ' + targetDate + ' назначена выходным днём («' + holidayConflict.title + '»). Создание мероприятий заблокировано.'
+      };
+    }
+
     const shouldCheckDateLock = cat === 'class' || (cat === 'project' && projectType === 'short');
 
     if (shouldCheckDateLock) {
-      const targetDate = String(input.date || input.start_date || input.due_date || '').trim();
       const targetScope = resolveEventTargetScope(ss, input);
       const conflict = findBlockingSchoolEvent(allEvents, targetDate, targetScope);
       if (conflict) {
@@ -2777,6 +2803,174 @@ function handleDeleteClass(payload) {
     deleteRecordById(sheet, 'Class_ID', classId);
     writeAuditLog(ss, String(auth.user.User_ID), 'admin', 'CLASS_DELETE', 'Удалён класс ' + classId + ' (' + className + ')');
     return { ok: true, code: 200, data: { class_id: classId, deleted: true } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// === Управление выходными и праздничными днями (Holidays) ===
+
+/**
+ * Приводит запись листа Holidays к клиентскому формату.
+ * @param {Object} row
+ * @returns {{date: string, title: string, created_by: string}}
+ */
+function formatHolidayRecord(row) {
+  return {
+    date: formatCellDate(row.Date),
+    title: String(row.Title || '').trim(),
+    created_by: String(row.Created_By || '').trim()
+  };
+}
+
+/**
+ * Ищет выходной день по дате YYYY-MM-DD в листе Holidays.
+ * @param {GoogleAppsScript.Spreadsheet.Spreadsheet} ss
+ * @param {string} dateIso
+ * @returns {{date: string, title: string, created_by: string}|null}
+ */
+function findHolidayByDate(ss, dateIso) {
+  const cleanDate = formatCellDate(dateIso);
+  if (!cleanDate) return null;
+  const sheet = ensureSingleSheet(ss, SHEETS.HOLIDAYS);
+  const all = getAllRecords(sheet).map(formatHolidayRecord);
+  for (let i = 0; i < all.length; i += 1) {
+    if (all[i].date === cleanDate) {
+      return all[i];
+    }
+  }
+  return null;
+}
+
+/**
+ * Возвращает список всех пользовательских выходных дней.
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleGetHolidays(payload) {
+  const auth = requireAuthorizedUser(payload, CONFIG.ALLOWED_ROLES, 'getHolidays');
+  if (!auth.ok) {
+    return auth;
+  }
+  const ss = getCoreSpreadsheet();
+  const sheet = ensureSingleSheet(ss, SHEETS.HOLIDAYS);
+  const list = getAllRecords(sheet)
+    .map(formatHolidayRecord)
+    .filter(function (h) { return !!h.date; });
+  return { ok: true, code: 200, data: list };
+}
+
+/**
+ * Назначает дату выходным днём или обновляет его название (только admin).
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleSetHoliday(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'setHoliday');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const dateIso = formatCellDate(payload.date);
+  const title = String(payload.title || '').trim();
+  if (!dateIso || !/^\d{4}-\d{2}-\d{2}$/.test(dateIso)) {
+    return { ok: false, code: 400, error: 'Укажите корректную дату в формате ГГГГ-ММ-ДД.' };
+  }
+  if (!title) {
+    return { ok: false, code: 400, error: 'Укажите название или причину выходного дня.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+  try {
+    const ss = getCoreSpreadsheet();
+    const sheet = ensureSingleSheet(ss, SHEETS.HOLIDAYS);
+    const values = sheet.getDataRange().getValues();
+    const createdBy = String(auth.user.Full_Name || auth.user.User_ID || 'admin').trim();
+
+    let updated = false;
+    for (let i = 1; i < values.length; i += 1) {
+      if (formatCellDate(values[i][0]) === dateIso) {
+        sheet.getRange(i + 1, 1, 1, 3).setValues([[
+          sanitizeForSheet(dateIso),
+          sanitizeForSheet(title),
+          sanitizeForSheet(createdBy)
+        ]]);
+        updated = true;
+        break;
+      }
+    }
+
+    if (!updated) {
+      appendRowSafe(sheet, [
+        sanitizeForSheet(dateIso),
+        sanitizeForSheet(title),
+        sanitizeForSheet(createdBy)
+      ]);
+    }
+
+    writeAuditLog(
+      ss,
+      String(auth.user.User_ID),
+      'admin',
+      'HOLIDAY_SET',
+      'Выходной ' + dateIso + ': ' + title
+    );
+
+    return {
+      ok: true,
+      code: 200,
+      data: { date: dateIso, title: title, created_by: createdBy }
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Отменяет выходной день по дате (только admin).
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleRemoveHoliday(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'removeHoliday');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const dateIso = formatCellDate(payload.date);
+  if (!dateIso) {
+    return { ok: false, code: 400, error: 'Укажите дату выходного дня.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+  try {
+    const ss = getCoreSpreadsheet();
+    const sheet = ensureSingleSheet(ss, SHEETS.HOLIDAYS);
+    const values = sheet.getDataRange().getValues();
+    let removedTitle = '';
+
+    for (let i = values.length - 1; i >= 1; i -= 1) {
+      if (formatCellDate(values[i][0]) === dateIso) {
+        removedTitle = String(values[i][1] || '').trim();
+        sheet.deleteRow(i + 1);
+      }
+    }
+
+    if (!removedTitle && values.length <= 1) {
+      return { ok: false, code: 404, error: 'Выходной день не найден.' };
+    }
+
+    writeAuditLog(
+      ss,
+      String(auth.user.User_ID),
+      'admin',
+      'HOLIDAY_REMOVE',
+      'Отменён выходной ' + dateIso + (removedTitle ? ' (' + removedTitle + ')' : '')
+    );
+
+    return { ok: true, code: 200, data: { date: dateIso, removed: true } };
   } finally {
     lock.releaseLock();
   }

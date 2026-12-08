@@ -772,6 +772,40 @@
     </div>
   </div>
 
+  <!-- ===== МОДАЛЬНОЕ ОКНО: УПРАВЛЕНИЕ ВЫХОДНЫМ ДНЁМ (АДМИН) ===== -->
+  <div id="holidayModal" class="modal-backdrop modal-sheet hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-dialog-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="modal-header">
+        <div>
+          <h3 id="holidayModalTitle" class="modal-title">Назначить выходной день</h3>
+          <p id="holidayModalDateLabel" class="section-subtitle"></p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="holidayModal" aria-label="Закрыть">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <form id="holidayForm">
+        <input id="holidayDateInput" type="hidden" />
+        <div class="form-group">
+          <label for="holidayTitleInput">Название или причина выходного</label>
+          <input id="holidayTitleInput" type="text" class="input" placeholder="Например: День Конституции" required />
+        </div>
+        <div class="form-actions">
+          <button type="button" id="holidayRemoveBtn" class="btn btn-danger hidden" style="margin-right: auto;">
+            <i data-lucide="calendar-check"></i>
+            <span>Отменить выходной</span>
+          </button>
+          <button type="button" class="btn btn-secondary" data-close-modal="holidayModal">Отмена</button>
+          <button type="submit" id="holidaySaveBtn" class="btn btn-primary">
+            <i data-lucide="flag"></i>
+            <span>Назначить выходным</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script type="module" src="js/app.js"></script>
 </body>
 </html>
