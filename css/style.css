@@ -556,7 +556,7 @@ button, input, select, textarea {
   padding: 10px 12px;
   border: 1px solid transparent;
   background: transparent;
-  border-radius: var(--radius-sm);
+  border-radius: 10px;
   font-size: 0.94rem;
   font-weight: 500;
   color: #475569;
@@ -571,17 +571,18 @@ button, input, select, textarea {
   color: #475569;
   transition: color 0.18s ease, stroke 0.18s ease;
 }
-.sidebar-item:hover {
+.sidebar-item:hover:not(.active) {
   background: #F1F5F9;
   color: #1E293B;
   border-color: transparent;
   transform: translateX(2px);
 }
 .sidebar-item.active {
-  background: #F1F5F9;
+  background: #E2E8F0;
   color: #1E293B;
   font-weight: 600;
   border-color: transparent;
+  border-radius: 10px;
   box-shadow: inset 3px 0 0 #1E293B;
 }
 .sidebar-item:hover svg,
@@ -1264,7 +1265,7 @@ button, input, select, textarea {
 }
 .calendar-month-weekday.is-sunday {
   background: #F3F4F6;
-  color: var(--text-secondary);
+  color: #64748B;
 }
 .calendar-month-grid {
   display: grid;
@@ -1282,14 +1283,22 @@ button, input, select, textarea {
   position: relative;
 }
 .cal-month-cell.is-outside { background: var(--bg-subtle); opacity: 0.5; }
-.cal-month-cell.is-sunday,
-.cal-month-cell.is-outside.is-sunday { background: #F3F4F6; }
 .cal-month-cell.is-today {
   background: #F8FAFF;
   box-shadow: inset 0 0 0 1.5px rgba(30, 41, 59, 0.25);
 }
 .cal-month-cell.is-holiday {
   background: #F3F4F6;
+}
+.cal-month-cell.is-sunday,
+.cal-month-cell.is-outside.is-sunday,
+.cal-month-cell.is-today.is-sunday,
+.cal-month-cell:nth-child(7n) {
+  background: #F3F4F6 !important;
+}
+.cal-month-cell.is-sunday .cal-month-date,
+.cal-month-cell:nth-child(7n) .cal-month-date {
+  color: #64748B;
 }
 .cal-month-head {
   display: flex;
@@ -2208,6 +2217,103 @@ button, input, select, textarea {
     padding: 12px 14px;
   }
   .select-sm {
+    width: 100%;
+  }
+}
+
+/* Компактная таблица сотрудников и аккордеон кафедр */
+.dept-group-header {
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease;
+}
+.dept-group-header:hover {
+  background: #F1F5F9;
+}
+.dept-chevron {
+  width: 18px;
+  height: 18px;
+  color: #64748B;
+  transition: transform 0.18s ease;
+  flex-shrink: 0;
+}
+.dept-group-card.is-collapsed .dept-chevron {
+  transform: rotate(-90deg);
+}
+.dept-group-card.is-collapsed .dept-group-body {
+  display: none;
+}
+.staff-table th {
+  padding: 9px 16px;
+  font-size: 0.72rem;
+}
+.staff-table td {
+  padding: 8px 16px;
+  vertical-align: middle;
+}
+.staff-person-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.staff-person-name {
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.staff-login-badge {
+  font-size: 12px;
+  font-weight: 500;
+  color: #475569;
+  background: #F1F5F9;
+  padding: 2px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.homeroom-select {
+  min-height: 32px;
+  height: 32px;
+  padding: 2px 8px;
+  font-size: 0.82rem;
+  width: 132px;
+}
+.btn-icon-sm {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px;
+}
+.btn-icon-sm svg {
+  width: 15px;
+  height: 15px;
+}
+.staff-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  justify-content: flex-end;
+  min-width: 260px;
+}
+@media (max-width: 767px) {
+  .staff-toolbar-right {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .staff-person-inline {
+    flex-wrap: wrap;
+  }
+  .homeroom-select {
     width: 100%;
   }
 }

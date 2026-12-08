@@ -73,6 +73,7 @@ let adminState = {
   directorySubTab: 'users', // 'users' | 'classes'
   userSearch: '',
   userStageFilter: '',
+  collapsedDepts: {},
   dirParsedUsers: [],
   dirParsedClasses: []
 };
@@ -179,6 +180,8 @@ export function initAdminModule(refreshCallback, subTabCallback = null) {
     usersTab.addEventListener('change', (e) => {
       if (e.target.classList.contains('dept-head-select')) {
         handleDeptHeadSelectChange(e);
+      } else if (e.target.classList.contains('homeroom-select')) {
+        handleHomeroomSelectChange(e);
       }
     });
 
@@ -211,6 +214,34 @@ export function initAdminModule(refreshCallback, subTabCallback = null) {
           btn.classList.toggle('active', btn === stagePill);
         });
         renderUsersListOnly();
+        return;
+      }
+
+      const toggleAllBtn = e.target.closest('[data-action="toggle-all-depts"]');
+      if (toggleAllBtn) {
+        const cards = Array.from(document.querySelectorAll('.dept-group-card[data-dept-card]'));
+        const hasExpanded = cards.some((c) => !c.classList.contains('is-collapsed'));
+        const collapseAll = hasExpanded;
+        cards.forEach((c) => {
+          const d = c.getAttribute('data-dept-card');
+          if (d) adminState.collapsedDepts[d] = collapseAll;
+          c.classList.toggle('is-collapsed', collapseAll);
+        });
+        const labelEl = toggleAllBtn.querySelector('span');
+        if (labelEl) labelEl.textContent = collapseAll ? 'Развернуть все' : 'Свернуть все';
+        return;
+      }
+
+      const deptHeader = e.target.closest('.dept-group-header');
+      if (deptHeader && !e.target.closest('.dept-inline-head-control')) {
+        const card = deptHeader.closest('.dept-group-card');
+        if (card) {
+          const d = card.getAttribute('data-dept-card');
+          const nextCollapsed = !card.classList.contains('is-collapsed');
+          card.classList.toggle('is-collapsed', nextCollapsed);
+          if (d) adminState.collapsedDepts[d] = nextCollapsed;
+          updateToggleAllDeptsBtnLabel();
+        }
         return;
       }
 
@@ -845,14 +876,29 @@ function renderUsersSubTabHtml() {
           <span>Старшая школа</span>
         </button>
       </div>
-      <div class="input-icon-wrap staff-search-wrap">
-        <i data-lucide="search"></i>
-        <input id="adminUserSearch" type="text" class="input" placeholder="Поиск по ФИО, логину или классу..." value="${escapeHtml(adminState.userSearch)}" />
+      <div class="staff-toolbar-right">
+        <div class="input-icon-wrap staff-search-wrap">
+          <i data-lucide="search"></i>
+          <input id="adminUserSearch" type="text" class="input" placeholder="Поиск по ФИО, логину или классу..." value="${escapeHtml(adminState.userSearch)}" />
+        </div>
+        <button type="button" id="toggleAllDeptsBtn" class="btn btn-secondary btn-sm" data-action="toggle-all-depts">
+          <i data-lucide="chevrons-up-down"></i>
+          <span>Свернуть все</span>
+        </button>
       </div>
     </div>
 
     <div id="adminUsersListWrap" class="staff-groups-wrap"></div>
   `;
+}
+
+function updateToggleAllDeptsBtnLabel() {
+  const btn = document.getElementById('toggleAllDeptsBtn');
+  if (!btn) return;
+  const cards = Array.from(document.querySelectorAll('.dept-group-card[data-dept-card]'));
+  const hasExpanded = cards.some((c) => !c.classList.contains('is-collapsed'));
+  const span = btn.querySelector('span');
+  if (span) span.textContent = hasExpanded ? 'Свернуть все' : 'Развернуть все';
 }
 
 const STAFF_DEPARTMENT_ORDER = [
@@ -921,6 +967,16 @@ function renderUsersListOnly() {
     deptKeys.push(otherKey);
   }
 
+  const sortedClassNames = adminState.classes
+    .map((c) => String(c.name || '').trim())
+    .filter(Boolean)
+    .sort((a, b) => {
+      const ma = a.match(/^(\d+)/);
+      const mb = b.match(/^(\d+)/);
+      if (ma && mb && ma[1] !== mb[1]) return parseInt(ma[1], 10) - parseInt(mb[1], 10);
+      return a.localeCompare(b, 'ru');
+    });
+
   const cardsHtml = deptKeys
     .filter((dept) => grouped[dept] && grouped[dept].length > 0)
     .map((dept) => {
@@ -931,7 +987,6 @@ function renderUsersListOnly() {
         return String(a.full_name || '').localeCompare(String(b.full_name || ''), 'ru');
       });
 
-      // Для селектора заведующего в шапке кафедры берём всех активных сотрудников этой кафедры (независимо от фильтра звена/поиска)
       const allDeptActive = adminState.users
         .filter((u) => u.status === 'Active' && String(u.department || '').trim().toLowerCase() === dept.toLowerCase())
         .sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || ''), 'ru'));
@@ -954,45 +1009,51 @@ function renderUsersListOnly() {
         : '';
 
       const rowsHtml = members.map((u) => {
-        const isActive = u.status === 'Active';
+        const isBlocked = u.status === 'Blocked';
         const rolesArr = Array.isArray(u.roles) ? u.roles : [];
         const isDeptHead = rolesArr.includes('dept_head');
         const roleText = rolesArr.map(getRoleLabel).join(', ');
         const homeroom = String(u.homeroom_class || u.homeroomClass || '').trim();
+        const classOpts = sortedClassNames.slice();
+        if (homeroom && !classOpts.includes(homeroom)) {
+          classOpts.unshift(homeroom);
+        }
 
         return `
           <tr>
             <td class="td-primary">
-              <div class="staff-name-row">
-                <span class="cell-title">${escapeHtml(u.full_name)}</span>
-                ${isDeptHead ? '<span class="badge badge-dept-head">Заведующий кафедрой</span>' : ''}
-                ${homeroom ? `<span class="badge badge-homeroom">Кл. рук. ${escapeHtml(homeroom)}</span>` : ''}
+              <div class="staff-person-inline">
+                <span class="staff-person-name">${escapeHtml(u.full_name)}</span>
+                <span class="staff-login-badge">${escapeHtml(u.login || '—')}</span>
               </div>
-              <div class="cell-sub">${escapeHtml(u.login || '—')}</div>
             </td>
             <td data-label="Звено">${escapeHtml(u.stage || '—')}</td>
             <td data-label="Роль">
               <span class="badge ${isDeptHead ? 'badge-dept-head' : 'badge-neutral'}">${escapeHtml(roleText)}</span>
             </td>
+            <td data-label="Кл. руководство">
+              <select class="select homeroom-select" data-user-id="${escapeHtml(u.user_id)}" aria-label="Классное руководство для ${escapeHtml(u.full_name)}">
+                <option value="">— Нет —</option>
+                ${classOpts.map((clsName) => `<option value="${escapeHtml(clsName)}" ${homeroom === clsName ? 'selected' : ''}>${escapeHtml(clsName)}</option>`).join('')}
+              </select>
+            </td>
             <td data-label="Статус">
-              <span class="badge ${isActive ? 'badge-done' : 'badge-danger'}">
-                ${escapeHtml(getUserStatusLabel(u.status))}
-              </span>
+              ${isBlocked ? '<span class="badge badge-danger">Заблокирован</span>' : ''}
             </td>
             <td data-label="Действия">
-              <div class="row-actions">
-                <button type="button" class="btn btn-secondary btn-sm"
+              <div class="row-actions" style="flex-wrap: nowrap;">
+                <button type="button" class="btn btn-secondary btn-icon-sm"
                   data-action="open-edit-user"
-                  data-user-id="${escapeHtml(u.user_id)}">
+                  data-user-id="${escapeHtml(u.user_id)}"
+                  title="Редактировать" aria-label="Редактировать">
                   <i data-lucide="pencil"></i>
-                  <span>Редактировать</span>
                 </button>
-                <button type="button" class="btn btn-ghost btn-sm"
+                <button type="button" class="btn btn-ghost btn-icon-sm"
                   data-action="delete-user"
                   data-user-id="${escapeHtml(u.user_id)}"
-                  data-user-name="${escapeHtml(u.full_name)}">
+                  data-user-name="${escapeHtml(u.full_name)}"
+                  title="Удалить" aria-label="Удалить">
                   <i data-lucide="trash-2"></i>
-                  <span>Удалить</span>
                 </button>
               </div>
             </td>
@@ -1000,22 +1061,25 @@ function renderUsersListOnly() {
         `;
       }).join('');
 
+      const isCollapsed = Boolean(adminState.collapsedDepts[dept]);
       return `
-        <div class="card dept-group-card">
+        <div class="card dept-group-card ${isCollapsed ? 'is-collapsed' : ''}" data-dept-card="${escapeHtml(dept)}">
           <div class="dept-group-header">
             <div class="dept-group-title-wrap">
+              <i data-lucide="chevron-down" class="dept-chevron"></i>
               <h3 class="section-title">${escapeHtml(dept)}</h3>
               <span class="dept-count-badge">${members.length}</span>
             </div>
             ${headSelectorHtml}
           </div>
-          <div class="table-wrap" style="border: none; border-radius: 0;">
-            <table class="data-table">
+          <div class="dept-group-body table-wrap" style="border: none; border-radius: 0;">
+            <table class="data-table staff-table">
               <thead>
                 <tr>
                   <th>Сотрудник</th>
                   <th>Звено</th>
                   <th>Роль</th>
+                  <th>Кл. руководство</th>
                   <th>Статус</th>
                   <th>Действия</th>
                 </tr>
@@ -1028,6 +1092,7 @@ function renderUsersListOnly() {
     }).join('');
 
   wrap.innerHTML = cardsHtml;
+  updateToggleAllDeptsBtnLabel();
   renderIcons();
 }
 
@@ -1154,10 +1219,20 @@ function renderClassesSubTabHtml() {
 
 // === Обработчики API ===
 
+function isSundayIsoAdmin(iso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ''))) return false;
+  const p = iso.split('-').map(Number);
+  return new Date(p[0], p[1] - 1, p[2]).getDay() === 0;
+}
+
 async function handleAddSchoolEvent(form) {
   const fd = new FormData(form);
   const startDate = String(fd.get('start_date') || '').trim();
   const endDate = String(fd.get('end_date') || startDate).trim();
+  if (isSundayIsoAdmin(startDate)) {
+    showToast('Воскресенье — выходной день. Выберите учебный день.', 'warn');
+    return;
+  }
 
   try {
     await apiRequest('addEvent', {
@@ -1200,6 +1275,10 @@ async function handleAddProjectEvent(form) {
 
   if (projectType === 'short') {
     const singleDate = String(fd.get('date') || '').trim();
+    if (isSundayIsoAdmin(singleDate)) {
+      showToast('Воскресенье — выходной день. Выберите учебный день.', 'warn');
+      return;
+    }
     const conflict = findBlockingSchoolEvent(adminState.events, singleDate, classStage === 'Общешкольная' ? 'all' : classStage);
     if (conflict) {
       showToast(`Дата ${formatDateRu(singleDate)} занята общешкольным мероприятием «${conflict.short_title}».`, 'error');
@@ -2239,6 +2318,31 @@ async function handleDeptHeadSelectChange(e) {
     renderDeptHeadsList();
   } catch (err) {
     showToast(err.message || 'Не удалось обновить заведующего кафедрой.', 'error');
+  } finally {
+    select.disabled = false;
+  }
+}
+
+async function handleHomeroomSelectChange(e) {
+  const select = e.target.closest('.homeroom-select');
+  if (!select) return;
+
+  const userId = select.getAttribute('data-user-id') || '';
+  const className = select.value || '';
+  if (!userId) return;
+
+  select.disabled = true;
+  try {
+    await apiRequest('setHomeroomClass', { user_id: userId, class_name: className });
+    const targetUser = adminState.users.find((u) => u.user_id === userId);
+    if (targetUser) targetUser.homeroom_class = className;
+    showToast(
+      className ? `Классное руководство (${className}) сохранено.` : 'Классное руководство снято.',
+      'success'
+    );
+    if (onRefreshAll) await onRefreshAll();
+  } catch (err) {
+    showToast(err.message || 'Не удалось обновить классное руководство.', 'error');
   } finally {
     select.disabled = false;
   }

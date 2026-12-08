@@ -44,7 +44,8 @@ const SHEETS = {
   PHOTO_REPORTS: 'Photo_Reports',
   AUDIT_LOG: 'Audit_Log',
   CLASSES: 'Classes',
-  HOLIDAYS: 'Holidays'
+  HOLIDAYS: 'Holidays',
+  HOMEROOMS: 'Homeroom_Classes'
 };
 
 const HIDDEN_SHEETS = [SHEETS.SESSIONS, SHEETS.AUDIT_LOG];
@@ -76,6 +77,9 @@ const SHEET_HEADERS = {
   ],
   [SHEETS.HOLIDAYS]: [
     'Date', 'Title', 'Created_By'
+  ],
+  [SHEETS.HOMEROOMS]: [
+    'User_ID', 'Class_Name'
   ]
 };
 
@@ -157,6 +161,8 @@ function doPost(e) {
         return jsonResponse(handleResetUserPin(payload));
       case 'setDepartmentHead':
         return jsonResponse(handleSetDepartmentHead(payload));
+      case 'setHomeroomClass':
+        return jsonResponse(handleSetHomeroomClass(payload));
       case 'getEvents':
         return jsonResponse(handleGetEvents(payload));
       case 'addEvent':
@@ -369,6 +375,16 @@ function handleGetBootstrapData(payload) {
     return ['admin', 'director', 'org_admin', 'monitor', 'monitoring'].indexOf(r) !== -1;
   });
 
+  const homeroomsSheet = ensureSingleSheet(ss, SHEETS.HOMEROOMS);
+  const homeroomByUserId = {};
+  getAllRecords(homeroomsSheet).forEach(function (hr) {
+    const hrUid = String(hr.User_ID || '').trim();
+    const hrCls = String(hr.Class_Name || '').trim();
+    if (hrUid && hrCls) {
+      homeroomByUserId[hrUid] = hrCls;
+    }
+  });
+
   const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
   const allUsersRaw = getAllRecords(usersSheet);
   const userDeptsById = {};
@@ -381,6 +397,7 @@ function handleGetBootstrapData(payload) {
       full_name: String(u.Full_Name || ''),
       department: dept,
       stage: String(u.Stage || ''),
+      homeroom_class: homeroomByUserId[uid] || '',
       roles: parseRoles(u.Roles),
       status: String(u.Status || '')
     };
@@ -1110,6 +1127,16 @@ function handleAddEvent(payload) {
 
     const projectType = cat === 'project' ? (String(input.project_type || 'short').trim() === 'long' ? 'long' : 'short') : '';
     const targetDate = String(input.date || input.start_date || input.due_date || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(targetDate)) {
+      const parsedUtc = new Date(targetDate + 'T12:00:00Z');
+      if (parsedUtc.getUTCDay() === 0) {
+        return {
+          ok: false,
+          code: 409,
+          error: 'Воскресенье (' + targetDate + ') — выходной день. Создание мероприятий заблокировано.'
+        };
+      }
+    }
     const holidayConflict = findHolidayByDate(ss, targetDate);
     if (holidayConflict) {
       return {
@@ -3495,6 +3522,59 @@ function handleSetDepartmentHead(payload) {
     );
 
     return { ok: true, code: 200, data: { department: department, user_id: userId } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Назначает или снимает классное руководство сотрудника (только admin).
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleSetHomeroomClass(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'setHomeroomClass');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const userId = String(payload.user_id || '').trim();
+  const className = String(payload.class_name || '').trim();
+  if (!userId) {
+    return { ok: false, code: 400, error: 'Укажите user_id сотрудника.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+  try {
+    const ss = getCoreSpreadsheet();
+    const sheet = ensureSingleSheet(ss, SHEETS.HOMEROOMS);
+    const values = sheet.getDataRange().getValues();
+
+    for (let i = values.length - 1; i >= 1; i -= 1) {
+      if (String(values[i][0] || '').trim() === userId) {
+        sheet.deleteRow(i + 1);
+      }
+    }
+
+    if (className) {
+      appendRowSafe(sheet, [
+        sanitizeForSheet(userId),
+        sanitizeForSheet(className)
+      ]);
+    }
+
+    writeAuditLog(
+      ss,
+      String(auth.user.User_ID),
+      'admin',
+      'HOMEROOM_SET',
+      className
+        ? ('Назначено кл. руководство ' + userId + ': ' + className)
+        : ('Снято кл. руководство ' + userId)
+    );
+
+    return { ok: true, code: 200, data: { user_id: userId, class_name: className } };
   } finally {
     lock.releaseLock();
   }

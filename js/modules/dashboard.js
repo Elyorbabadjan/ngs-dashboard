@@ -1221,6 +1221,12 @@ function openCreateClassEventModal(presetDate = '') {
   renderIcons();
 }
 
+function isSundayIso(iso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ''))) return false;
+  const parts = iso.split('-').map(Number);
+  return new Date(parts[0], parts[1] - 1, parts[2]).getDay() === 0;
+}
+
 function validateClassEventDateLock() {
   const dateVal = document.getElementById('clsEvDate')?.value || '';
   const classSelect = document.getElementById('clsEvClass');
@@ -1228,12 +1234,19 @@ function validateClassEventDateLock() {
   const classStage = selectedOption ? selectedOption.getAttribute('data-stage') : state.currentUser?.stage;
   const targetScope = normalizeScope(classStage);
 
+  const isSunday = isSundayIso(dateVal);
   const holiday = getHolidayByDate(dateVal);
   const conflict = findBlockingSchoolEvent(state.events, dateVal, targetScope);
   const warnBox = document.getElementById('clsEvDateWarning');
   const submitBtn = document.getElementById('clsEvSubmitBtn');
 
-  if (holiday) {
+  if (isSunday) {
+    if (warnBox) {
+      warnBox.querySelector('span').textContent = 'Воскресенье — выходной день. Создание мероприятий на эту дату заблокировано.';
+      warnBox.classList.remove('hidden');
+    }
+    if (submitBtn) submitBtn.disabled = true;
+  } else if (holiday) {
     if (warnBox) {
       warnBox.querySelector('span').textContent = `Дата ${dateVal} отмечена как выходной («${holiday.title}»). Создание мероприятий заблокировано.`;
       warnBox.classList.remove('hidden');
