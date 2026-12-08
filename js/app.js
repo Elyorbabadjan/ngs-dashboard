@@ -12,7 +12,8 @@ import {
   saveSession,
   logout,
   startInactivityWatcher,
-  clearSession
+  clearSession,
+  initPinVisibilityToggle
 } from './modules/auth.js';
 import {
   initDashboardModule,
@@ -62,6 +63,7 @@ let autoSyncTimer = null;
 
 document.addEventListener('DOMContentLoaded', () => {
   initPwaPrompt();
+  initPinVisibilityToggle();
   bindGlobalEvents();
   initDashboardModule(() => refreshWorkspaceData(false, true));
   initAdminModule(() => refreshWorkspaceData(false, true));

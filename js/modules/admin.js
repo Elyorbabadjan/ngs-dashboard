@@ -27,6 +27,17 @@ import {
 
 const USERS_CACHE_PREFIX = 'ngs_cache_users_';
 const CLASSES_CACHE_PREFIX = 'ngs_cache_classes_';
+const FIXED_DEPARTMENTS = [
+  'Начальные классы',
+  'Филология',
+  'Иностранные языки',
+  'Точные науки',
+  'Естественные науки',
+  'Информатика и роботехника',
+  'История и обществознание',
+  'Физическая культура и спорт',
+  'Администрация'
+];
 
 export function getCachedUsers(userId) {
   if (!userId) return null;
@@ -314,17 +325,7 @@ export function renderAdminPanels(events, users, classes = [], activeRole = 'adm
     renderAdminUsersTab();
   }
   populateModalUserSelects();
-  populateDepartmentsDatalist();
   renderIcons();
-}
-
-function populateDepartmentsDatalist() {
-  const dl = document.getElementById('departmentsDatalist');
-  if (!dl) return;
-  const baseDepts = ['Администрация', 'Филология', 'Математика', 'Начальные классы', 'Естественные науки', 'Иностранные языки'];
-  const userDepts = adminState.users.map((u) => String(u.department || '').trim()).filter(Boolean);
-  const all = Array.from(new Set(baseDepts.concat(userDepts))).sort();
-  dl.innerHTML = all.map((d) => `<option value="${escapeHtml(d)}"></option>`).join('');
 }
 
 function getResponsibleOptionsHtml(selectedId = '', emptyLabel = 'Выберите ответственного...') {
@@ -730,7 +731,9 @@ function renderUsersSubTabHtml() {
           </div>
           <div class="form-group">
             <label for="usrDepartment">Кафедра</label>
-            <input id="usrDepartment" name="department" type="text" list="departmentsDatalist" class="input" placeholder="Филология или Администрация" required />
+            <select id="usrDepartment" name="department" class="select" required>
+              ${FIXED_DEPARTMENTS.map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('')}
+            </select>
           </div>
           <div class="form-group">
             <label for="usrStage">Звено</label>
@@ -1583,7 +1586,18 @@ function openEditUserModal(userId) {
   document.getElementById('editUserId').value = user.user_id;
   document.getElementById('editUserIdLabel').textContent = `Логин: ${user.login || '—'}`;
   document.getElementById('editUserFullName').value = user.full_name || '';
-  document.getElementById('editUserDepartment').value = user.department || '';
+
+  const deptSelect = document.getElementById('editUserDepartment');
+  if (deptSelect) {
+    const userDept = String(user.department || '').trim();
+    const opts = FIXED_DEPARTMENTS.slice();
+    if (userDept && !opts.includes(userDept)) {
+      opts.push(userDept);
+    }
+    deptSelect.innerHTML = opts.map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('');
+    deptSelect.value = userDept || FIXED_DEPARTMENTS[0];
+  }
+
   document.getElementById('editUserStage').value = user.stage || 'Младшая школа';
   document.getElementById('editUserStatus').value = user.status === 'Blocked' ? 'Blocked' : 'Active';
   document.getElementById('editUserNewPin').value = '';

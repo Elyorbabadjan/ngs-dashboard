@@ -307,7 +307,7 @@ button, input, select, textarea {
   display: flex;
   align-items: center;
 }
-.input-icon-wrap svg {
+.input-icon-wrap > svg {
   position: absolute;
   left: 14px;
   width: 18px;
@@ -317,6 +317,32 @@ button, input, select, textarea {
 }
 .input-icon-wrap .input {
   padding-left: 42px;
+}
+.input-icon-wrap .input.input-with-eye {
+  padding-right: 48px;
+}
+.input-eye-btn {
+  position: absolute;
+  right: 4px;
+  width: 42px;
+  height: 42px;
+  border: none;
+  background: transparent;
+  border-radius: var(--radius-sm);
+  color: var(--text-meta);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease;
+}
+.input-eye-btn:hover {
+  color: var(--text-primary);
+  background: var(--status-plan-bg);
+}
+.input-eye-btn svg {
+  width: 18px;
+  height: 18px;
 }
 
 .form-error {

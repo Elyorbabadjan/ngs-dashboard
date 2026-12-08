@@ -5,7 +5,7 @@
  */
 
 import { apiRequest, removeLocalCache } from './api.js';
-import { showToast } from './utils.js';
+import { renderIcons, showToast } from './utils.js';
 
 const TOKEN_KEY = 'ngs_session_token';
 const USER_KEY = 'ngs_session_user';
@@ -157,4 +157,22 @@ export function stopInactivityWatcher() {
     clearTimeout(inactivityTimer);
     inactivityTimer = null;
   }
+}
+
+/**
+ * Инициализирует переключатель видимости PIN-кода на экране входа.
+ */
+export function initPinVisibilityToggle() {
+  const toggleBtn = document.getElementById('togglePinBtn');
+  const pinInput = document.getElementById('pinInput');
+  if (!toggleBtn || !pinInput) return;
+
+  toggleBtn.addEventListener('click', () => {
+    const isHidden = pinInput.type === 'password';
+    pinInput.type = isHidden ? 'text' : 'password';
+    toggleBtn.setAttribute('aria-label', isHidden ? 'Скрыть PIN-код' : 'Показать PIN-код');
+    toggleBtn.setAttribute('title', isHidden ? 'Скрыть PIN-код' : 'Показать PIN-код');
+    toggleBtn.innerHTML = `<i data-lucide="${isHidden ? 'eye-off' : 'eye'}"></i>`;
+    renderIcons();
+  });
 }
