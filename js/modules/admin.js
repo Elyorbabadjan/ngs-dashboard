@@ -177,9 +177,8 @@ export function initAdminModule(refreshCallback, subTabCallback = null) {
     });
 
     usersTab.addEventListener('change', (e) => {
-      if (e.target.id === 'adminUserStageFilter') {
-        adminState.userStageFilter = e.target.value;
-        renderUsersListOnly();
+      if (e.target.classList.contains('dept-head-select')) {
+        handleDeptHeadSelectChange(e);
       }
     });
 
@@ -202,6 +201,16 @@ export function initAdminModule(refreshCallback, subTabCallback = null) {
         }
         renderAdminUsersTab();
         renderIcons();
+        return;
+      }
+
+      const stagePill = e.target.closest('[data-staff-stage]');
+      if (stagePill) {
+        adminState.userStageFilter = stagePill.getAttribute('data-staff-stage') || '';
+        document.querySelectorAll('[data-staff-stage]').forEach((btn) => {
+          btn.classList.toggle('active', btn === stagePill);
+        });
+        renderUsersListOnly();
         return;
       }
 
@@ -824,21 +833,47 @@ function renderUsersSubTabHtml() {
       </form>
     </div>
 
-    <div class="filters-bar" style="grid-template-columns: 2fr 1fr; margin-bottom: 0;">
-      <div class="input-icon-wrap">
-        <i data-lucide="search"></i>
-        <input id="adminUserSearch" type="text" class="input" placeholder="Поиск сотрудника по ФИО или логину..." value="${escapeHtml(adminState.userSearch)}" />
+    <div class="staff-toolbar">
+      <div class="direction-pills staff-stage-pills" role="tablist" aria-label="Фильтр по звеньям школы">
+        <button type="button" class="direction-pill ${adminState.userStageFilter === '' ? 'active' : ''}" data-staff-stage="">
+          <span>Вся школа</span>
+        </button>
+        <button type="button" class="direction-pill ${adminState.userStageFilter === 'Младшая школа' ? 'active' : ''}" data-staff-stage="Младшая школа">
+          <span>Младшая школа</span>
+        </button>
+        <button type="button" class="direction-pill ${adminState.userStageFilter === 'Старшая школа' ? 'active' : ''}" data-staff-stage="Старшая школа">
+          <span>Старшая школа</span>
+        </button>
       </div>
-      <select id="adminUserStageFilter" class="select">
-        <option value="">Все звенья</option>
-        <option value="Младшая школа" ${adminState.userStageFilter === 'Младшая школа' ? 'selected' : ''}>Младшая школа</option>
-        <option value="Старшая школа" ${adminState.userStageFilter === 'Старшая школа' ? 'selected' : ''}>Старшая школа</option>
-        <option value="Оба звена" ${adminState.userStageFilter === 'Оба звена' ? 'selected' : ''}>Оба звена</option>
-      </select>
+      <div class="input-icon-wrap staff-search-wrap">
+        <i data-lucide="search"></i>
+        <input id="adminUserSearch" type="text" class="input" placeholder="Поиск по ФИО, логину или классу..." value="${escapeHtml(adminState.userSearch)}" />
+      </div>
     </div>
 
-    <div id="adminUsersListWrap" class="table-wrap"></div>
+    <div id="adminUsersListWrap" class="staff-groups-wrap"></div>
   `;
+}
+
+const STAFF_DEPARTMENT_ORDER = [
+  'Администрация',
+  'Начальные классы',
+  'Филология',
+  'Иностранные языки',
+  'Математика',
+  'Естественные науки',
+  'Информатика',
+  'История и обществознание',
+  'Физическая культура и эстетика'
+];
+
+function getStaffSortRank(u) {
+  const roles = Array.isArray(u.roles) ? u.roles : [];
+  if (roles.includes('admin')) return 0;
+  if (roles.includes('director')) return 1;
+  if (roles.includes('org_admin')) return 2;
+  if (roles.includes('dept_head')) return 3;
+  return 4;
 }
 
 function renderUsersListOnly() {
@@ -847,76 +882,152 @@ function renderUsersListOnly() {
 
   const filtered = adminState.users.filter((u) => {
     if (String(u.status) === 'Archived') return false;
-    if (adminState.userStageFilter && String(u.stage || '') !== adminState.userStageFilter) return false;
+    const stageVal = String(u.stage || '').trim();
+    if (adminState.userStageFilter === 'Младшая школа') {
+      if (stageVal !== 'Младшая школа' && stageVal !== 'Оба звена') return false;
+    } else if (adminState.userStageFilter === 'Старшая школа') {
+      if (stageVal !== 'Старшая школа' && stageVal !== 'Оба звена') return false;
+    }
     if (adminState.userSearch) {
-      const hay = `${u.full_name} ${u.login} ${u.department}`.toLowerCase();
+      const homeroom = String(u.homeroom_class || u.homeroomClass || '').trim();
+      const hay = `${u.full_name} ${u.login} ${u.department} ${homeroom}`.toLowerCase();
       if (!hay.includes(adminState.userSearch)) return false;
     }
     return true;
   });
 
   if (filtered.length === 0) {
-    wrap.innerHTML = '<div class="empty-state">Сотрудники по фильтру не найдены.</div>';
+    wrap.innerHTML = '<div class="card empty-state">Сотрудники по фильтру не найдены.</div>';
     return;
   }
 
-  wrap.innerHTML = `
-    <table class="data-table">
-      <thead>
-        <tr>
-          <th>Сотрудник</th>
-          <th>Логин</th>
-          <th>Кафедра / Звено</th>
-          <th>Роль</th>
-          <th>Статус</th>
-          <th>Действия</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${filtered.map((u) => {
-          const isActive = u.status === 'Active';
-          const roleText = (u.roles || []).map(getRoleLabel).join(', ');
-          return `
-            <tr>
-              <td class="td-primary">
-                <div class="cell-title">${escapeHtml(u.full_name)}</div>
-              </td>
-              <td data-label="Логин">${escapeHtml(u.login || '—')}</td>
-              <td data-label="Кафедра / Звено">
-                <div>${escapeHtml(u.department || '—')}</div>
-                <div class="cell-sub">${escapeHtml(u.stage || '—')}</div>
-              </td>
-              <td data-label="Роль">
-                <span class="badge badge-neutral">${escapeHtml(roleText)}</span>
-              </td>
-              <td data-label="Статус">
-                <span class="badge ${isActive ? 'badge-done' : 'badge-danger'}">
-                  ${escapeHtml(getUserStatusLabel(u.status))}
-                </span>
-              </td>
-              <td data-label="Действия">
-                <div class="row-actions">
-                  <button type="button" class="btn btn-secondary btn-sm"
-                    data-action="open-edit-user"
-                    data-user-id="${escapeHtml(u.user_id)}">
-                    <i data-lucide="pencil"></i>
-                    <span>Редактировать</span>
-                  </button>
-                  <button type="button" class="btn btn-ghost btn-sm"
-                    data-action="delete-user"
-                    data-user-id="${escapeHtml(u.user_id)}"
-                    data-user-name="${escapeHtml(u.full_name)}">
-                    <i data-lucide="trash-2"></i>
-                    <span>Удалить</span>
-                  </button>
-                </div>
-              </td>
-            </tr>
-          `;
-        }).join('')}
-      </tbody>
-    </table>
-  `;
+  const grouped = {};
+  STAFF_DEPARTMENT_ORDER.forEach((d) => { grouped[d] = []; });
+  const otherKey = 'Другие кафедры';
+
+  filtered.forEach((u) => {
+    const rawDept = String(u.department || '').trim();
+    const matchedDept = STAFF_DEPARTMENT_ORDER.find((d) => d.toLowerCase() === rawDept.toLowerCase());
+    if (matchedDept) {
+      grouped[matchedDept].push(u);
+    } else {
+      if (!grouped[otherKey]) grouped[otherKey] = [];
+      grouped[otherKey].push(u);
+    }
+  });
+
+  const deptKeys = STAFF_DEPARTMENT_ORDER.slice();
+  if (grouped[otherKey] && grouped[otherKey].length > 0) {
+    deptKeys.push(otherKey);
+  }
+
+  const cardsHtml = deptKeys
+    .filter((dept) => grouped[dept] && grouped[dept].length > 0)
+    .map((dept) => {
+      const members = grouped[dept].slice().sort((a, b) => {
+        const ra = getStaffSortRank(a);
+        const rb = getStaffSortRank(b);
+        if (ra !== rb) return ra - rb;
+        return String(a.full_name || '').localeCompare(String(b.full_name || ''), 'ru');
+      });
+
+      // Для селектора заведующего в шапке кафедры берём всех активных сотрудников этой кафедры (независимо от фильтра звена/поиска)
+      const allDeptActive = adminState.users
+        .filter((u) => u.status === 'Active' && String(u.department || '').trim().toLowerCase() === dept.toLowerCase())
+        .sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || ''), 'ru'));
+      const currentHead = allDeptActive.find((u) => Array.isArray(u.roles) && u.roles.includes('dept_head'));
+
+      const showHeadSelector = dept !== 'Администрация' && dept !== otherKey;
+      const headSelectorHtml = showHeadSelector
+        ? `
+          <div class="dept-inline-head-control">
+            <label class="dept-inline-head-label">Заведующий кафедрой:</label>
+            <select class="select select-sm dept-head-select" data-dept="${escapeHtml(dept)}" aria-label="Заведующий кафедрой ${escapeHtml(dept)}">
+              <option value="">— Не назначен —</option>
+              ${allDeptActive.map((u) => {
+                const selected = currentHead && currentHead.user_id === u.user_id ? 'selected' : '';
+                return `<option value="${escapeHtml(u.user_id)}" ${selected}>${escapeHtml(u.full_name)}</option>`;
+              }).join('')}
+            </select>
+          </div>
+        `
+        : '';
+
+      const rowsHtml = members.map((u) => {
+        const isActive = u.status === 'Active';
+        const rolesArr = Array.isArray(u.roles) ? u.roles : [];
+        const isDeptHead = rolesArr.includes('dept_head');
+        const roleText = rolesArr.map(getRoleLabel).join(', ');
+        const homeroom = String(u.homeroom_class || u.homeroomClass || '').trim();
+
+        return `
+          <tr>
+            <td class="td-primary">
+              <div class="staff-name-row">
+                <span class="cell-title">${escapeHtml(u.full_name)}</span>
+                ${isDeptHead ? '<span class="badge badge-dept-head">Заведующий кафедрой</span>' : ''}
+                ${homeroom ? `<span class="badge badge-homeroom">Кл. рук. ${escapeHtml(homeroom)}</span>` : ''}
+              </div>
+              <div class="cell-sub">${escapeHtml(u.login || '—')}</div>
+            </td>
+            <td data-label="Звено">${escapeHtml(u.stage || '—')}</td>
+            <td data-label="Роль">
+              <span class="badge ${isDeptHead ? 'badge-dept-head' : 'badge-neutral'}">${escapeHtml(roleText)}</span>
+            </td>
+            <td data-label="Статус">
+              <span class="badge ${isActive ? 'badge-done' : 'badge-danger'}">
+                ${escapeHtml(getUserStatusLabel(u.status))}
+              </span>
+            </td>
+            <td data-label="Действия">
+              <div class="row-actions">
+                <button type="button" class="btn btn-secondary btn-sm"
+                  data-action="open-edit-user"
+                  data-user-id="${escapeHtml(u.user_id)}">
+                  <i data-lucide="pencil"></i>
+                  <span>Редактировать</span>
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm"
+                  data-action="delete-user"
+                  data-user-id="${escapeHtml(u.user_id)}"
+                  data-user-name="${escapeHtml(u.full_name)}">
+                  <i data-lucide="trash-2"></i>
+                  <span>Удалить</span>
+                </button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      return `
+        <div class="card dept-group-card">
+          <div class="dept-group-header">
+            <div class="dept-group-title-wrap">
+              <h3 class="section-title">${escapeHtml(dept)}</h3>
+              <span class="dept-count-badge">${members.length}</span>
+            </div>
+            ${headSelectorHtml}
+          </div>
+          <div class="table-wrap" style="border: none; border-radius: 0;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Сотрудник</th>
+                  <th>Звено</th>
+                  <th>Роль</th>
+                  <th>Статус</th>
+                  <th>Действия</th>
+                </tr>
+              </thead>
+              <tbody>${rowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+  wrap.innerHTML = cardsHtml;
   renderIcons();
 }
 
