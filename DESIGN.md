@@ -7,9 +7,9 @@
 
 ## 1. Брендинг и логотип
 
-- **Оригинальный логотип:** [assets/logo.png](assets/logo.png) (чёрная раскрытая книга + `NGS`).
-  - Используется со стилями `object-fit: contain; mix-blend-mode: multiply; width: auto;` (`height: 44px` на экране входа, `height: 36px` в сайдбаре и мобильной шапке).
-  - **Фирменный блок логотипа:** горизонтальный flex-блок (`gap: 14px`), слева `assets/logo.png`, справа через вертикальную линию `1px solid #D1D5DB` (`padding-left: 14px`) две строки `NEW GENERATION` / `SCHOOL` (`16px`, `font-weight: 800`, uppercase, `#111827`, `line-height: 1.15`). Снизу подпись `Единая школьная платформа` (`14.5px`, `font-weight: 500`, `#4B5563`).
+- **Оригинальный логотип:** [assets/logo.png](assets/logo.png) (чёрная раскрытая книга + `NGS`), отображается в обрезке **только символ раскрытой книги слева** (без букв `NGS`) с помощью контейнера `.brand-book-frame` (`overflow: hidden; width: 54px; height: 38px;` на экране входа и `44px × 30px` в сайдбаре/шапке) и `mix-blend-mode: multiply`.
+- **Favicon:** [assets/icon.svg](assets/icon.svg) — монохромный векторный знак раскрытой книги без букв `NGS`.
+- **Фирменный блок логотипа:** горизонтальный flex-блок (`gap: 14px`), слева раскрытая книга, справа через вертикальную линию `1px solid #D1D5DB` (`padding-left: 14px`) две строки `NEW GENERATION` / `SCHOOL` (`16px`, `font-weight: 800`, uppercase, `#111827`, `line-height: 1.15`). Снизу подпись `Единая школьная платформа` (`14.5px`, `font-weight: 500`, `#4B5563`).
 - **Иконки интерфейса:** исключительно строгие векторные SVG-иконки (библиотека **Lucide**), системные эмодзи в UI запрещены.
 
 ---

@@ -169,19 +169,30 @@ button, input, select, textarea {
   align-items: center;
   gap: 14px;
 }
-.brand-logo-img {
-  width: auto;
-  object-fit: contain;
-  mix-blend-mode: multiply;
-  display: block;
+.brand-book-frame {
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
   flex-shrink: 0;
 }
-.brand-logo-login {
-  height: 44px;
+.brand-book-frame-login {
+  width: 54px;
+  height: 38px;
 }
-.brand-logo-sidebar,
-.brand-logo-mobile {
-  height: 36px;
+.brand-book-frame-sm {
+  width: 44px;
+  height: 30px;
+}
+.brand-book-img {
+  width: 240%;
+  height: auto;
+  max-width: none;
+  margin-left: -8%;
+  object-fit: cover;
+  object-position: left center;
+  mix-blend-mode: multiply;
+  display: block;
 }
 .brand-lockup-divider {
   border-left: 1px solid var(--border-strong);
