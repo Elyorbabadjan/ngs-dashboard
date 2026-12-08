@@ -50,6 +50,7 @@ import {
 
 const PWA_DISMISS_KEY = 'ngs_pwa_banner_dismissed';
 const ROUTE_STORAGE_KEY = 'ngs_active_route';
+const THEME_STORAGE_KEY = 'ngs_theme';
 const AUTO_SYNC_INTERVAL_MS = 45000;
 const VISIBILITY_MIN_GAP_MS = 5000;
 
@@ -159,6 +160,7 @@ function restoreSavedRoute() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  initThemeSwitcher();
   initPwaPrompt();
   initPinVisibilityToggle();
   bindGlobalEvents();
@@ -499,10 +501,93 @@ function renderWorkspaceViews() {
   renderIcons();
 }
 
+function initThemeSwitcher() {
+  let savedTheme = 'light';
+  try {
+    savedTheme = localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+  } catch {
+    savedTheme = 'light';
+  }
+
+  const applyTheme = (theme) => {
+    document.documentElement.setAttribute('data-theme', theme);
+    const btn = document.getElementById('themeToggleBtn');
+    if (btn) {
+      btn.setAttribute('aria-checked', theme === 'dark' ? 'true' : 'false');
+    }
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore
+    }
+  };
+
+  applyTheme(savedTheme);
+
+  const toggleBtn = document.getElementById('themeToggleBtn');
+  if (!toggleBtn) return;
+
+  toggleBtn.addEventListener('click', () => {
+    const current = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+    const nextTheme = current === 'dark' ? 'light' : 'dark';
+
+    const rect = toggleBtn.getBoundingClientRect();
+    const x = Math.round(rect.left + rect.width / 2);
+    const y = Math.round(rect.top + rect.height / 2);
+    const maxRadius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y)
+    );
+
+    if (typeof document.startViewTransition !== 'function') {
+      applyTheme(nextTheme);
+      return;
+    }
+
+    const transition = document.startViewTransition(() => {
+      applyTheme(nextTheme);
+    });
+
+    transition.ready.then(() => {
+      const clipStart = `circle(0px at ${x}px ${y}px)`;
+      const clipEnd = `circle(${maxRadius}px at ${x}px ${y}px)`;
+      document.documentElement.animate(
+        { clipPath: [clipStart, clipEnd] },
+        {
+          duration: 450,
+          easing: 'ease-in-out',
+          pseudoElement: '::view-transition-new(root)'
+        }
+      );
+    }).catch(() => {});
+  });
+}
+
 function updateReportsCounter() {
+  const now = new Date();
+  const todayIso = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0')
+  ].join('-');
+
+  const unclosedCount = appState.events.filter((ev) => {
+    const evDate = String(ev.end_date || ev.date || ev.start_date || '').trim();
+    if (!evDate || evDate >= todayIso) return false;
+    if (isEventDone(ev.status)) return false;
+    const hasReports = Array.isArray(ev.photo_reports) && ev.photo_reports.length > 0;
+    return !hasReports;
+  }).length;
+
   ['navReportsBadge', 'bottomReportsBadge'].forEach((id) => {
     const el = document.getElementById(id);
-    if (el) el.classList.add('hidden');
+    if (!el) return;
+    if (unclosedCount > 0) {
+      el.textContent = String(unclosedCount);
+      el.classList.remove('hidden');
+    } else {
+      el.classList.add('hidden');
+    }
   });
 }
 

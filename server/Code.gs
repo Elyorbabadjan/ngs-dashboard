@@ -3552,7 +3552,9 @@ function handleSetHomeroomClass(payload) {
     const values = sheet.getDataRange().getValues();
 
     for (let i = values.length - 1; i >= 1; i -= 1) {
-      if (String(values[i][0] || '').trim() === userId) {
+      const rowUid = String(values[i][0] || '').trim();
+      const rowCls = String(values[i][1] || '').trim();
+      if (rowUid === userId || (className && rowCls === className)) {
         sheet.deleteRow(i + 1);
       }
     }

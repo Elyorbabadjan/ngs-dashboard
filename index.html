@@ -186,6 +186,16 @@
       </div>
 
       <div class="sidebar-footer">
+        <div class="theme-switch-row">
+          <span class="theme-switch-label">Оформление</span>
+          <button id="themeToggleBtn" type="button" class="theme-toggle-switch" role="switch" aria-checked="false" aria-label="Переключить тему День / Ночь" title="Переключить тему День / Ночь">
+            <span class="theme-toggle-track">
+              <i data-lucide="sun" class="theme-icon-sun"></i>
+              <i data-lucide="moon" class="theme-icon-moon"></i>
+            </span>
+            <span class="theme-toggle-thumb"></span>
+          </button>
+        </div>
         <div class="sidebar-user">
           <div class="sidebar-user-meta">
             <div id="sidebarUserLastName" class="profile-lastname"></div>
@@ -822,6 +832,20 @@
       </div>
     </div>
   </div>
+
+  <!-- ===== ПОПОВЕР ПРОСМОТРА PIN-КОДА ===== -->
+  <div id="pinViewerPopover" class="pin-popover hidden" role="dialog" aria-label="PIN-код сотрудника">
+    <div class="pin-popover-header">
+      <span id="pinPopoverName" class="pin-popover-title"></span>
+      <button type="button" id="pinPopoverCloseBtn" class="btn btn-ghost btn-icon-sm" aria-label="Закрыть">
+        <i data-lucide="x"></i>
+      </button>
+    </div>
+    <div id="pinPopoverBody" class="pin-popover-body"></div>
+  </div>
+
+  <!-- ===== ПЕЧАТНЫЙ МАКЕТ КАРТОЧЕК ДОСТУПА (@media print) ===== -->
+  <div id="printAccessCardsArea" class="print-access-cards-area" aria-hidden="true"></div>
 
   <script type="module" src="js/app.js"></script>
 </body>

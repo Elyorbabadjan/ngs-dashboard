@@ -30,8 +30,8 @@ import {
 
 const USERS_CACHE_PREFIX = 'ngs_cache_users_';
 const CLASSES_CACHE_PREFIX = 'ngs_cache_classes_';
+const ADMIN_PINS_SESSION_KEY = 'ngs_admin_known_pins';
 const FIXED_DEPARTMENTS = [
-  'Администрация',
   'Начальные классы',
   'Филология',
   'Иностранные языки',
@@ -40,8 +40,45 @@ const FIXED_DEPARTMENTS = [
   'Естественные науки',
   'Информатика',
   'История и обществознание',
-  'Физическая культура и эстетика'
+  'Физическая культура и эстетика',
+  'Администрация'
 ];
+
+function loadKnownPinsMap() {
+  try {
+    const raw = sessionStorage.getItem(ADMIN_PINS_SESSION_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveKnownPin(key, pin) {
+  if (!key || !pin) return;
+  try {
+    const map = loadKnownPinsMap();
+    map[String(key).trim().toLowerCase()] = String(pin).trim();
+    sessionStorage.setItem(ADMIN_PINS_SESSION_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+function getKnownPinForUser(user) {
+  if (!user) return '';
+  const map = loadKnownPinsMap();
+  const byId = user.user_id ? map[String(user.user_id).trim().toLowerCase()] : '';
+  const byLogin = user.login ? map[String(user.login).trim().toLowerCase()] : '';
+  return byId || byLogin || '';
+}
+
+function formatShortTeacherName(fullName) {
+  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '';
+  if (parts.length === 1) return parts[0];
+  const initials = parts.slice(1, 3).map((p) => `${p.charAt(0).toUpperCase()}.`).join('');
+  return `${parts[0]} ${initials}`;
+}
 
 function resolveStaffDepartment(user) {
   const rawDept = String((user && user.department) || '').trim();
@@ -88,8 +125,9 @@ let adminState = {
   excelValidPayloads: [], // проверенные строки Excel для bulkCreateEvents
   directorySubTab: 'users', // 'users' | 'classes'
   userSearch: '',
-  userStageFilter: '',
-  userDeptFilter: '',
+  userStageFilter: 'Младшая школа',
+  userDeptFilter: 'Начальные классы',
+  collapsedAllDepts: {},
   dirParsedUsers: [],
   dirParsedClasses: []
 };
@@ -225,18 +263,65 @@ export function initAdminModule(refreshCallback, subTabCallback = null) {
 
       const stagePill = e.target.closest('[data-staff-stage]');
       if (stagePill) {
+        const savedY = window.scrollY;
         adminState.userStageFilter = stagePill.getAttribute('data-staff-stage') || '';
         document.querySelectorAll('[data-staff-stage]').forEach((btn) => {
           btn.classList.toggle('active', btn === stagePill);
         });
         renderUsersListOnly();
+        requestAnimationFrame(() => window.scrollTo(0, savedY));
         return;
       }
 
       const deptPill = e.target.closest('[data-staff-dept]');
       if (deptPill) {
+        const savedY = window.scrollY;
         adminState.userDeptFilter = deptPill.getAttribute('data-staff-dept') || '';
         renderUsersListOnly();
+        requestAnimationFrame(() => window.scrollTo(0, savedY));
+        return;
+      }
+
+      const toggleAllBtn = e.target.closest('[data-action="toggle-all-dept-rows"]');
+      if (toggleAllBtn) {
+        const dividerRows = Array.from(document.querySelectorAll('.dept-divider-row[data-dept-group]'));
+        const hasExpanded = dividerRows.some((r) => !r.classList.contains('is-collapsed'));
+        const collapseAll = hasExpanded;
+        dividerRows.forEach((r) => {
+          const d = r.getAttribute('data-dept-group');
+          if (d) adminState.collapsedAllDepts[d] = collapseAll;
+          r.classList.toggle('is-collapsed', collapseAll);
+        });
+        document.querySelectorAll('.dept-member-row[data-dept-group]').forEach((r) => {
+          r.classList.toggle('is-collapsed-row', collapseAll);
+        });
+        const span = toggleAllBtn.querySelector('span');
+        if (span) span.textContent = collapseAll ? 'Развернуть все' : 'Свернуть все';
+        return;
+      }
+
+      const dividerRow = e.target.closest('.dept-divider-row.is-clickable');
+      if (dividerRow && !e.target.closest('.dept-inline-head-control')) {
+        const d = dividerRow.getAttribute('data-dept-group') || '';
+        const nextCollapsed = !dividerRow.classList.contains('is-collapsed');
+        dividerRow.classList.toggle('is-collapsed', nextCollapsed);
+        if (d) adminState.collapsedAllDepts[d] = nextCollapsed;
+        document.querySelectorAll(`.dept-member-row[data-dept-group="${CSS.escape(d)}"]`).forEach((r) => {
+          r.classList.toggle('is-collapsed-row', nextCollapsed);
+        });
+        updateToggleAllDeptRowsBtn();
+        return;
+      }
+
+      const viewPinBtn = e.target.closest('[data-action="view-user-pin"]');
+      if (viewPinBtn) {
+        e.stopPropagation();
+        openPinViewerPopover(viewPinBtn.getAttribute('data-user-id'), viewPinBtn);
+        return;
+      }
+
+      if (e.target.closest('[data-action="print-access-cards"]')) {
+        printAccessCards();
         return;
       }
 
@@ -776,10 +861,16 @@ function renderAdminUsersTab() {
           </button>
         </div>
 
-        <button type="button" class="btn btn-secondary btn-sm" data-action="reset-all-caches">
-          <i data-lucide="refresh-ccw"></i>
-          <span>Синхронизировать и очистить локальный кэш</span>
-        </button>
+        <div class="row-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-action="print-access-cards">
+            <i data-lucide="printer"></i>
+            <span>Распечатать карточки доступа</span>
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" data-action="reset-all-caches">
+            <i data-lucide="refresh-ccw"></i>
+            <span>Синхронизировать и очистить локальный кэш</span>
+          </button>
+        </div>
       </div>
 
       ${adminState.directorySubTab === 'classes' ? renderClassesSubTabHtml() : renderUsersSubTabHtml()}
@@ -866,14 +957,14 @@ function renderUsersSubTabHtml() {
 
     <div class="staff-toolbar">
       <div class="direction-pills staff-stage-pills" role="tablist" aria-label="Фильтр по звеньям школы">
-        <button type="button" class="direction-pill ${adminState.userStageFilter === '' ? 'active' : ''}" data-staff-stage="">
-          <span>Вся школа</span>
-        </button>
         <button type="button" class="direction-pill ${adminState.userStageFilter === 'Младшая школа' ? 'active' : ''}" data-staff-stage="Младшая школа">
           <span>Младшая школа</span>
         </button>
         <button type="button" class="direction-pill ${adminState.userStageFilter === 'Старшая школа' ? 'active' : ''}" data-staff-stage="Старшая школа">
           <span>Старшая школа</span>
+        </button>
+        <button type="button" class="direction-pill ${adminState.userStageFilter === '' ? 'active' : ''}" data-staff-stage="">
+          <span>Вся школа</span>
         </button>
       </div>
       <div class="staff-toolbar-right">
@@ -962,10 +1053,6 @@ function renderUsersListOnly() {
 
   if (deptPillsWrap) {
     const pillsHtml = [
-      `<button type="button" class="dept-tab-pill ${adminState.userDeptFilter === '' ? 'active' : ''}" data-staff-dept="">
-        <span>Все кафедры</span>
-        <span class="dept-tab-count">${baseFiltered.length}</span>
-      </button>`,
       ...STAFF_DEPARTMENT_ORDER.map((dept) => {
         const count = grouped[dept] ? grouped[dept].length : 0;
         return `
@@ -974,16 +1061,20 @@ function renderUsersListOnly() {
             <span class="dept-tab-count">${count}</span>
           </button>
         `;
-      })
+      }),
+      ...(grouped[otherKey] && grouped[otherKey].length > 0
+        ? [`
+          <button type="button" class="dept-tab-pill ${adminState.userDeptFilter === otherKey ? 'active' : ''}" data-staff-dept="${otherKey}">
+            <span>${otherKey}</span>
+            <span class="dept-tab-count">${grouped[otherKey].length}</span>
+          </button>
+        `]
+        : []),
+      `<button type="button" class="dept-tab-pill ${adminState.userDeptFilter === '' ? 'active' : ''}" data-staff-dept="">
+        <span>Все кафедры</span>
+        <span class="dept-tab-count">${baseFiltered.length}</span>
+      </button>`
     ];
-    if (grouped[otherKey] && grouped[otherKey].length > 0) {
-      pillsHtml.push(`
-        <button type="button" class="dept-tab-pill ${adminState.userDeptFilter === otherKey ? 'active' : ''}" data-staff-dept="${otherKey}">
-          <span>${otherKey}</span>
-          <span class="dept-tab-count">${grouped[otherKey].length}</span>
-        </button>
-      `);
-    }
     deptPillsWrap.innerHTML = pillsHtml.join('');
   }
 
@@ -1000,6 +1091,18 @@ function renderUsersListOnly() {
         ${buildDeptHeadSelectorHtml(adminState.userDeptFilter)}
       `;
       initCustomDropdowns(selectedDeptBar);
+    } else if (!isSingleDept) {
+      selectedDeptBar.className = 'card selected-dept-bar';
+      selectedDeptBar.innerHTML = `
+        <div class="dept-group-title-wrap">
+          <h3 class="section-title">Все кафедры</h3>
+          <span class="dept-count-badge">${baseFiltered.length}</span>
+        </div>
+        <button type="button" id="toggleAllDeptRowsBtn" class="btn btn-secondary btn-sm" data-action="toggle-all-dept-rows">
+          <i data-lucide="chevrons-up-down"></i>
+          <span>Свернуть все</span>
+        </button>
+      `;
     } else {
       selectedDeptBar.className = 'hidden';
       selectedDeptBar.innerHTML = '';
@@ -1026,7 +1129,14 @@ function renderUsersListOnly() {
       return a.localeCompare(b, 'ru');
     });
 
-  const renderMemberRow = (u) => {
+  const homeroomOwnerByClass = {};
+  adminState.users.forEach((usr) => {
+    if (String(usr.status) === 'Archived') return;
+    const hr = String(usr.homeroom_class || usr.homeroomClass || '').trim();
+    if (hr) homeroomOwnerByClass[hr] = usr;
+  });
+
+  const renderMemberRow = (u, rowDeptKey = '', isCollapsedRow = false) => {
     const isBlocked = u.status === 'Blocked';
     const rolesArr = Array.isArray(u.roles) ? u.roles : [];
     const isDeptHead = rolesArr.includes('dept_head');
@@ -1038,11 +1148,11 @@ function renderUsersListOnly() {
     }
 
     return `
-      <tr>
+      <tr class="dept-member-row ${isCollapsedRow ? 'is-collapsed-row' : ''}" data-dept-group="${escapeHtml(rowDeptKey)}">
         <td class="td-primary">
-          <div class="staff-person-inline">
+          <div class="staff-person-stack">
             <span class="staff-person-name">${escapeHtml(u.full_name)}</span>
-            <span class="staff-login-badge">${escapeHtml(u.login || '—')}</span>
+            <span class="staff-login-sub">${escapeHtml(u.login || '—')}</span>
           </div>
         </td>
         <td data-label="Звено">${escapeHtml(u.stage || '—')}</td>
@@ -1052,7 +1162,13 @@ function renderUsersListOnly() {
         <td data-label="Кл. руководство">
           <select class="select homeroom-select" data-user-id="${escapeHtml(u.user_id)}" aria-label="Классное руководство для ${escapeHtml(u.full_name)}">
             <option value="">— Нет —</option>
-            ${classOpts.map((clsName) => `<option value="${escapeHtml(clsName)}" ${homeroom === clsName ? 'selected' : ''}>${escapeHtml(clsName)}</option>`).join('')}
+            ${classOpts.map((clsName) => {
+              const owner = homeroomOwnerByClass[clsName];
+              const ownerNote = owner && owner.user_id !== u.user_id
+                ? ` (${formatShortTeacherName(owner.full_name)})`
+                : '';
+              return `<option value="${escapeHtml(clsName)}" ${homeroom === clsName ? 'selected' : ''}>${escapeHtml(clsName + ownerNote)}</option>`;
+            }).join('')}
           </select>
         </td>
         <td data-label="Статус">
@@ -1061,7 +1177,13 @@ function renderUsersListOnly() {
           </span>
         </td>
         <td data-label="Действия">
-          <div class="row-actions" style="flex-wrap: nowrap;">
+          <div class="staff-actions-row">
+            <button type="button" class="btn btn-secondary btn-icon-sm"
+              data-action="view-user-pin"
+              data-user-id="${escapeHtml(u.user_id)}"
+              title="Показать / скопировать PIN" aria-label="Показать / скопировать PIN">
+              <i data-lucide="eye"></i>
+            </button>
             <button type="button" class="btn btn-secondary btn-icon-sm"
               data-action="open-edit-user"
               data-user-id="${escapeHtml(u.user_id)}"
@@ -1092,12 +1214,14 @@ function renderUsersListOnly() {
         return String(a.full_name || '').localeCompare(String(b.full_name || ''), 'ru');
       });
 
+      const isCollapsed = !isSingleDept && Boolean(adminState.collapsedAllDepts[dept]);
       if (!isSingleDept) {
         tbodyChunks.push(`
-          <tr class="dept-divider-row">
+          <tr class="dept-divider-row is-clickable ${isCollapsed ? 'is-collapsed' : ''}" data-dept-group="${escapeHtml(dept)}">
             <td colspan="6">
               <div class="dept-divider-inner">
                 <div class="dept-group-title-wrap">
+                  <i data-lucide="chevron-down" class="dept-divider-chevron"></i>
                   <span class="dept-divider-title">${escapeHtml(dept)}</span>
                   <span class="dept-count-badge">${members.length}</span>
                 </div>
@@ -1108,7 +1232,7 @@ function renderUsersListOnly() {
         `);
       }
 
-      tbodyChunks.push(members.map(renderMemberRow).join(''));
+      tbodyChunks.push(members.map((m) => renderMemberRow(m, dept, isCollapsed)).join(''));
     });
 
   wrap.innerHTML = `
@@ -1127,8 +1251,20 @@ function renderUsersListOnly() {
     </table>
   `;
 
+  if (!isSingleDept) {
+    updateToggleAllDeptRowsBtn();
+  }
   initCustomDropdowns(wrap);
   renderIcons();
+}
+
+function updateToggleAllDeptRowsBtn() {
+  const btn = document.getElementById('toggleAllDeptRowsBtn');
+  if (!btn) return;
+  const rows = Array.from(document.querySelectorAll('.dept-divider-row[data-dept-group]'));
+  const hasExpanded = rows.some((r) => !r.classList.contains('is-collapsed'));
+  const span = btn.querySelector('span');
+  if (span) span.textContent = hasExpanded ? 'Свернуть все' : 'Развернуть все';
 }
 
 function resolveStageByClassNameOrGrade(nameOrGrade, fallbackStage = 'Младшая школа') {
@@ -1182,11 +1318,18 @@ function renderClassesSubTabHtml() {
         <div class="parallel-column">
           <div class="parallel-header">${escapeHtml(numKey)}</div>
           <div class="parallel-list">
-            ${sortedClasses.map((cls) => `
-              <button type="button" class="class-pill" data-action="open-edit-class" data-class-id="${escapeHtml(cls.class_id)}">
-                ${escapeHtml(cls.name)}
-              </button>
-            `).join('')}
+            ${sortedClasses.map((cls) => {
+              const hrUser = adminState.users.find(
+                (u) => String(u.status) !== 'Archived'
+                  && String(u.homeroom_class || u.homeroomClass || '').trim() === String(cls.name || '').trim()
+              );
+              return `
+                <button type="button" class="class-pill" data-action="open-edit-class" data-class-id="${escapeHtml(cls.class_id)}">
+                  <span>${escapeHtml(cls.name)}</span>
+                  ${hrUser ? `<span class="class-pill-homeroom">${escapeHtml(formatShortTeacherName(hrUser.full_name))}</span>` : ''}
+                </button>
+              `;
+            }).join('')}
           </div>
         </div>
       `;
@@ -1430,15 +1573,19 @@ async function handleDeleteEvent(eventId) {
 
 async function handleAddUser(form) {
   const fd = new FormData(form);
+  const loginVal = String(fd.get('login') || '').trim();
+  const pinVal = String(fd.get('pin') || '').trim();
   try {
-    await apiRequest('addUser', {
+    const res = await apiRequest('addUser', {
       fullName: fd.get('fullName'),
-      login: fd.get('login'),
+      login: loginVal,
       department: fd.get('department'),
       stage: fd.get('stage'),
       role: fd.get('role'),
-      pin: fd.get('pin')
+      pin: pinVal
     });
+    if (res.data && res.data.user_id) saveKnownPin(res.data.user_id, pinVal);
+    if (loginVal) saveKnownPin(loginVal, pinVal);
     showToast('Сотрудник успешно создан.', 'success');
     form.reset();
     if (onRefreshAll) await onRefreshAll();
@@ -1466,11 +1613,14 @@ function openResetPinModal(userId, userName) {
 
 async function handleResetPinSubmit(form) {
   const fd = new FormData(form);
+  const uid = String(fd.get('user_id') || '').trim();
+  const newPin = String(fd.get('newPin') || '').trim();
   try {
     await apiRequest('resetUserPin', {
-      user_id: fd.get('user_id'),
-      newPin: fd.get('newPin')
+      user_id: uid,
+      newPin
     });
+    saveKnownPin(uid, newPin);
     showToast('PIN-код сброшен, активные сессии сотрудника завершены.', 'success');
     closeModal('resetPinModal');
   } catch (err) {
@@ -1939,6 +2089,9 @@ async function handleEditUserSubmit(form) {
 
   try {
     await apiRequest('updateUser', payload);
+    if (newPin) {
+      saveKnownPin(payload.user_id, newPin);
+    }
     showToast('Данные сотрудника обновлены.', 'success');
     closeModal('editUserModal');
     if (onRefreshAll) await onRefreshAll();
@@ -2264,6 +2417,9 @@ async function handleDirectoryUpload() {
     let msgParts = [];
     if (usersArr.length > 0) {
       const uRes = await apiRequest('bulkCreateUsers', { usersArray: usersArr });
+      usersArr.forEach((u) => {
+        if (u.login && u.pin) saveKnownPin(u.login, u.pin);
+      });
       msgParts.push(`сотрудников: ${uRes.data.count}`);
     }
     if (classesArr.length > 0) {
@@ -2370,16 +2526,160 @@ async function handleHomeroomSelectChange(e) {
   select.disabled = true;
   try {
     await apiRequest('setHomeroomClass', { user_id: userId, class_name: className });
+    if (className) {
+      adminState.users.forEach((u) => {
+        if (u.user_id !== userId && String(u.homeroom_class || u.homeroomClass || '').trim() === className) {
+          u.homeroom_class = '';
+        }
+      });
+    }
     const targetUser = adminState.users.find((u) => u.user_id === userId);
     if (targetUser) targetUser.homeroom_class = className;
     showToast(
       className ? `Классное руководство (${className}) сохранено.` : 'Классное руководство снято.',
       'success'
     );
+    const savedY = window.scrollY;
+    renderUsersListOnly();
+    requestAnimationFrame(() => window.scrollTo(0, savedY));
     if (onRefreshAll) await onRefreshAll();
   } catch (err) {
     showToast(err.message || 'Не удалось обновить классное руководство.', 'error');
   } finally {
     select.disabled = false;
   }
+}
+
+let pinPopoverBound = false;
+
+function closePinViewerPopover() {
+  document.getElementById('pinViewerPopover')?.classList.add('hidden');
+}
+
+function openPinViewerPopover(userId, anchorBtn) {
+  const popover = document.getElementById('pinViewerPopover');
+  const nameEl = document.getElementById('pinPopoverName');
+  const bodyEl = document.getElementById('pinPopoverBody');
+  const user = adminState.users.find((u) => u.user_id === userId);
+  if (!popover || !nameEl || !bodyEl || !user) return;
+
+  if (!pinPopoverBound) {
+    pinPopoverBound = true;
+    document.getElementById('pinPopoverCloseBtn')?.addEventListener('click', closePinViewerPopover);
+    document.addEventListener('click', (ev) => {
+      if (popover.classList.contains('hidden')) return;
+      if (popover.contains(ev.target) || ev.target.closest('[data-action="view-user-pin"]')) return;
+      closePinViewerPopover();
+    });
+  }
+
+  nameEl.textContent = user.full_name || user.login || 'Сотрудник';
+  const knownPin = getKnownPinForUser(user);
+
+  const renderBody = (pinValue) => {
+    if (pinValue) {
+      bodyEl.innerHTML = `
+        <div>Логин: <strong>${escapeHtml(user.login || '—')}</strong></div>
+        <div class="pin-code-box">
+          <span>${escapeHtml(pinValue)}</span>
+          <button type="button" id="pinCopyBtn" class="btn btn-secondary btn-sm" style="min-height: 28px; padding: 2px 10px;">
+            <i data-lucide="copy"></i>
+            <span>Копировать</span>
+          </button>
+        </div>
+        <button type="button" id="pinQuickResetBtn" class="btn btn-ghost btn-sm" style="align-self: flex-start;">
+          <i data-lucide="refresh-cw"></i>
+          <span>Сгенерировать новый PIN</span>
+        </button>
+      `;
+      bodyEl.querySelector('#pinCopyBtn')?.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(pinValue);
+          showToast('PIN-код скопирован в буфер обмена.', 'success');
+        } catch {
+          showToast(`PIN: ${pinValue}`, 'info');
+        }
+      });
+    } else {
+      bodyEl.innerHTML = `
+        <div>Логин: <strong>${escapeHtml(user.login || '—')}</strong></div>
+        <div>PIN-код зашифрован на сервере (SHA-256). Вы можете задать новый PIN-код в один клик:</div>
+        <button type="button" id="pinQuickResetBtn" class="btn btn-primary btn-sm">
+          <i data-lucide="wand-2"></i>
+          <span>Задать новый 4-значный PIN</span>
+        </button>
+      `;
+    }
+
+    bodyEl.querySelector('#pinQuickResetBtn')?.addEventListener('click', async () => {
+      const roles = Array.isArray(user.roles) ? user.roles : [];
+      const isPriv = roles.some((r) => ['admin', 'director', 'org_admin', 'monitor', 'monitoring'].includes(r));
+      const newPin = isPriv
+        ? String(Math.floor(100000 + Math.random() * 900000))
+        : String(Math.floor(1000 + Math.random() * 9000));
+      try {
+        await apiRequest('resetUserPin', { user_id: user.user_id, newPin });
+        saveKnownPin(user.user_id, newPin);
+        if (user.login) saveKnownPin(user.login, newPin);
+        renderBody(newPin);
+        showToast(`Новый PIN (${newPin}) сохранён.`, 'success');
+      } catch (err) {
+        showToast(err.message || 'Не удалось сбросить PIN.', 'error');
+      }
+    });
+
+    renderIcons();
+  };
+
+  renderBody(knownPin);
+  popover.classList.remove('hidden');
+
+  if (anchorBtn) {
+    const rect = anchorBtn.getBoundingClientRect();
+    const popRect = popover.getBoundingClientRect();
+    const left = Math.max(8, Math.min(rect.right - popRect.width, window.innerWidth - popRect.width - 8));
+    const top = rect.bottom + popRect.height + 8 > window.innerHeight
+      ? Math.max(8, rect.top - popRect.height - 8)
+      : rect.bottom + 8;
+    popover.style.left = `${left}px`;
+    popover.style.top = `${top}px`;
+  }
+}
+
+function printAccessCards() {
+  const area = document.getElementById('printAccessCardsArea');
+  if (!area) return;
+
+  const activeUsers = adminState.users
+    .filter((u) => u.status === 'Active')
+    .sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || ''), 'ru'));
+
+  if (activeUsers.length === 0) {
+    showToast('Нет активных сотрудников для печати.', 'warn');
+    return;
+  }
+
+  const portalUrl = `${window.location.origin}${window.location.pathname}`;
+  const cardsHtml = activeUsers.map((u) => {
+    const knownPin = getKnownPinForUser(u);
+    const dept = resolveStaffDepartment(u) || '—';
+    return `
+      <div class="print-access-card">
+        <div class="print-card-header">
+          <img src="assets/logo.png" alt="NGS" style="height: 22px; width: auto;" />
+          <span class="print-card-brand">NEW GENERATION SCHOOL</span>
+        </div>
+        <div class="print-card-name">${escapeHtml(u.full_name)}</div>
+        <div class="print-card-dept">${escapeHtml(dept)} • ${escapeHtml(u.stage || '—')}</div>
+        <div class="print-card-creds">
+          <div><span style="color:#64748B;">Логин:</span> <strong>${escapeHtml(u.login || '—')}</strong></div>
+          <div><span style="color:#64748B;">PIN:</span> <strong>${knownPin ? escapeHtml(knownPin) : '______'}</strong></div>
+        </div>
+        <div class="print-card-url">Вход: ${escapeHtml(portalUrl)}</div>
+      </div>
+    `;
+  }).join('');
+
+  area.innerHTML = `<div class="print-cards-grid">${cardsHtml}</div>`;
+  window.print();
 }
