@@ -157,9 +157,14 @@ button, input, select, textarea {
   margin-bottom: 28px;
 }
 .login-logo {
-  width: 52px;
-  height: 52px;
-  margin-bottom: 14px;
+  width: 84px;
+  height: 84px;
+  object-fit: contain;
+  mix-blend-mode: multiply;
+  display: block;
+}
+.login-brand .brand-refresh-btn {
+  margin-bottom: 10px;
 }
 .login-brand h1 {
   font-size: 1.15rem;
@@ -389,9 +394,28 @@ button, input, select, textarea {
   align-items: center;
   gap: 12px;
 }
+.brand-refresh-btn {
+  border: none;
+  background: transparent;
+  padding: 4px 6px;
+  margin: -4px -6px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  text-align: left;
+  transition: opacity 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+}
+.brand-refresh-btn:hover {
+  opacity: 0.85;
+  background-color: var(--surface-subtle);
+}
+.brand-refresh-btn:active {
+  transform: scale(0.98);
+}
 .brand-logo {
-  width: 34px;
-  height: 34px;
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  mix-blend-mode: multiply;
   flex-shrink: 0;
 }
 .brand-title {

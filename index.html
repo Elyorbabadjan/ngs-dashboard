@@ -36,7 +36,9 @@
   <section id="loginScreen" class="login-screen">
     <div class="login-card">
       <div class="login-brand">
-        <img src="assets/icon.svg" alt="NGS" class="login-logo" />
+        <button type="button" class="brand-refresh-btn" data-action="reload-app" title="Обновить приложение" aria-label="Обновить приложение">
+          <img src="assets/logo.png" alt="NGS" class="login-logo" />
+        </button>
         <h1>NEW GENERATION SCHOOL</h1>
         <p>Платформа мониторинга и планов</p>
       </div>
@@ -93,13 +95,13 @@
   <div id="appShell" class="hidden">
     <header class="app-header">
       <div class="header-inner">
-        <div class="brand-block">
-          <img src="assets/icon.svg" alt="NGS" class="brand-logo" />
+        <button type="button" id="brandRefreshBtn" class="brand-block brand-refresh-btn" data-action="reload-app" title="Обновить приложение" aria-label="Обновить приложение">
+          <img src="assets/logo.png" alt="NGS" class="brand-logo" />
           <div>
             <div class="brand-title">NEW GENERATION SCHOOL</div>
             <div class="brand-subtitle">г. Фергана • 2026–2027</div>
           </div>
-        </div>
+        </button>
 
         <div class="header-actions">
           <div class="user-chip">

@@ -79,6 +79,12 @@ async function bootstrapAuth() {
  * Привязывает обработчики формы входа, шапки и навигации по вкладкам.
  */
 function bindGlobalEvents() {
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('[data-action="reload-app"]')) {
+      window.location.reload();
+    }
+  });
+
   const loginForm = document.getElementById('loginForm');
   if (loginForm) {
     loginForm.addEventListener('submit', handleLoginSubmit);
