@@ -26,6 +26,7 @@ import {
 import {
   initAdminModule,
   renderAdminPanels,
+  setDirectorySubTab,
   getCachedUsers,
   saveCachedUsers,
   getCachedClasses,
@@ -43,6 +44,7 @@ import {
 } from './modules/utils.js';
 
 const PWA_DISMISS_KEY = 'ngs_pwa_banner_dismissed';
+const ROUTE_STORAGE_KEY = 'ngs_active_route';
 const AUTO_SYNC_INTERVAL_MS = 45000;
 const VISIBILITY_MIN_GAP_MS = 5000;
 
@@ -50,6 +52,7 @@ const appState = {
   user: null,
   activeRole: 'teacher',
   activeNav: 'overview',
+  directorySubTab: 'users',
   events: [],
   users: [],
   classes: [],
@@ -61,12 +64,108 @@ const appState = {
 let deferredInstallPrompt = null;
 let autoSyncTimer = null;
 
+function parseRouteHash(rawHash) {
+  const clean = String(rawHash || '').replace(/^#/, '').trim().toLowerCase();
+  switch (clean) {
+    case 'calendar':
+    case 'overview':
+      return { nav: 'overview', subTab: null, hash: 'calendar' };
+    case 'plans':
+    case 'table':
+      return { nav: 'table', subTab: null, hash: 'plans' };
+    case 'reports':
+      return { nav: 'reports', subTab: null, hash: 'reports' };
+    case 'admin-staff':
+    case 'admin-users':
+    case 'adminusers':
+      return { nav: 'adminUsers', subTab: 'users', hash: 'admin-staff' };
+    case 'admin-classes':
+      return { nav: 'adminUsers', subTab: 'classes', hash: 'admin-classes' };
+    default:
+      return null;
+  }
+}
+
+function getCurrentRouteHash() {
+  if (appState.activeNav === 'table') return 'plans';
+  if (appState.activeNav === 'reports') return 'reports';
+  if (appState.activeNav === 'adminUsers') {
+    return appState.directorySubTab === 'classes' ? 'admin-classes' : 'admin-staff';
+  }
+  return 'calendar';
+}
+
+function syncRouteToBrowser(useReplace = false) {
+  if (!appState.user) return;
+  const hash = getCurrentRouteHash();
+  try {
+    sessionStorage.setItem(ROUTE_STORAGE_KEY, hash);
+  } catch {
+    // ignore
+  }
+  const targetHash = `#${hash}`;
+  if (window.location.hash !== targetHash) {
+    if (useReplace && window.history && typeof window.history.replaceState === 'function') {
+      window.history.replaceState(null, '', targetHash);
+    } else {
+      window.location.hash = targetHash;
+    }
+  }
+}
+
+function clearSavedRoute() {
+  try {
+    sessionStorage.removeItem(ROUTE_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+  if (window.location.hash) {
+    if (window.history && typeof window.history.replaceState === 'function') {
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    } else {
+      window.location.hash = '';
+    }
+  }
+}
+
+function restoreSavedRoute() {
+  const fromHash = parseRouteHash(window.location.hash);
+  let fromStorage = null;
+  try {
+    fromStorage = parseRouteHash(sessionStorage.getItem(ROUTE_STORAGE_KEY));
+  } catch {
+    fromStorage = null;
+  }
+
+  const parsed = fromHash || fromStorage || { nav: 'overview', subTab: 'users', hash: 'calendar' };
+  const isAdmin = appState.activeRole === 'admin';
+
+  if (parsed.nav === 'adminUsers' && !isAdmin) {
+    appState.activeNav = 'overview';
+  } else {
+    appState.activeNav = parsed.nav;
+  }
+
+  if (parsed.subTab) {
+    appState.directorySubTab = parsed.subTab;
+    setDirectorySubTab(parsed.subTab);
+  }
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   initPwaPrompt();
   initPinVisibilityToggle();
   bindGlobalEvents();
   initDashboardModule(() => refreshWorkspaceData(false, true));
-  initAdminModule(() => refreshWorkspaceData(false, true));
+  initAdminModule(
+    () => refreshWorkspaceData(false, true),
+    (subTab) => {
+      appState.directorySubTab = subTab === 'classes' ? 'classes' : 'users';
+      if (appState.activeNav === 'adminUsers') {
+        syncRouteToBrowser(false);
+      }
+    }
+  );
 
   setUnauthorizedHandler((msg) => {
     stopAutoSync();
@@ -105,6 +204,7 @@ function bindGlobalEvents() {
 
     if (e.target.closest('[data-action="logout-user"]')) {
       stopAutoSync();
+      clearSavedRoute();
       await logout('Вы вышли из системы.');
       return;
     }
@@ -113,6 +213,7 @@ function bindGlobalEvents() {
     if (navBtn) {
       appState.activeNav = navBtn.getAttribute('data-nav');
       renderNavigationAndTabs();
+      syncRouteToBrowser(false);
       renderWorkspaceViews();
       return;
     }
@@ -152,9 +253,30 @@ function bindGlobalEvents() {
       appState.activeRole = e.target.value;
       appState.activeNav = 'overview';
       renderNavigationAndTabs();
+      syncRouteToBrowser(true);
       renderWorkspaceViews();
     });
   }
+
+  window.addEventListener('hashchange', () => {
+    if (!appState.user) return;
+    const parsed = parseRouteHash(window.location.hash);
+    if (!parsed) return;
+    const isAdmin = appState.activeRole === 'admin';
+    const nextNav = parsed.nav === 'adminUsers' && !isAdmin ? 'overview' : parsed.nav;
+    const nextSubTab = parsed.subTab || appState.directorySubTab;
+
+    if (nextNav !== appState.activeNav || nextSubTab !== appState.directorySubTab) {
+      appState.activeNav = nextNav;
+      if (parsed.subTab) {
+        appState.directorySubTab = nextSubTab;
+        setDirectorySubTab(nextSubTab);
+      }
+      renderNavigationAndTabs();
+      renderWorkspaceViews();
+    }
+    syncRouteToBrowser(true);
+  });
 }
 
 async function handleLoginSubmit(e) {
@@ -196,7 +318,7 @@ async function enterApplication(user, isBootstrap) {
   appState.user = user;
   const roles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : ['teacher'];
   appState.activeRole = roles[0];
-  appState.activeNav = 'overview';
+  restoreSavedRoute();
 
   document.getElementById('loginScreen').classList.add('hidden');
   document.getElementById('appShell').classList.remove('hidden');
@@ -209,6 +331,7 @@ async function enterApplication(user, isBootstrap) {
   startAutoSync();
   renderHeader();
   renderNavigationAndTabs();
+  syncRouteToBrowser(true);
 
   const cachedEvents = getCachedEvents(user.user_id);
   const cachedUsers = getCachedUsers(user.user_id);
@@ -253,6 +376,7 @@ function showLoginScreen(message) {
   appState.users = [];
   appState.classes = [];
   appState.hasRenderedData = false;
+  clearSavedRoute();
 
   document.getElementById('appShell').classList.add('hidden');
   document.getElementById('loginScreen').classList.remove('hidden');

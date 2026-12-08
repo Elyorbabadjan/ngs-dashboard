@@ -10,6 +10,7 @@ const CONFIG = {
   LOCKOUT_MINUTES: 15,
   SESSION_TTL_HOURS: 12,
   RATE_LIMIT_MAX_REQUESTS: 20,
+  RATE_LIMIT_AUTH_MAX_REQUESTS: 100,
   RATE_LIMIT_WINDOW_SECONDS: 60,
   LOCK_WAIT_MS: 15000,
   LOGIN_FAIL_DELAY_MS: 1000,
@@ -118,13 +119,14 @@ function doPost(e) {
       return jsonResponse({ ok: false, code: 400, error: 'Не указано действие (action).' });
     }
 
-    // Проверка Rate Limiting до любого обращения к таблице
+    // Проверка Rate Limiting до любого обращения к таблице (100/мин для авторизованных сессий, 20/мин для login)
     const rateKey = extractRateLimitKey(payload, action);
-    if (!checkRateLimit(rateKey)) {
+    const maxReq = extractToken(payload) ? CONFIG.RATE_LIMIT_AUTH_MAX_REQUESTS : CONFIG.RATE_LIMIT_MAX_REQUESTS;
+    if (!checkRateLimit(rateKey, maxReq)) {
       return jsonResponse({
         ok: false,
         code: 429,
-        error: 'Превышен лимит запросов (максимум 20 в минуту). Повторите позже.'
+        error: 'Превышен лимит запросов (максимум ' + maxReq + ' в минуту). Повторите позже.'
       });
     }
 
@@ -1849,17 +1851,19 @@ function generatePinHash(pin) {
 // === Безопасность, криптография и Rate Limiting ===
 
 /**
- * Проверяет частоту запросов через CacheService (не более 20 запросов в минуту).
+ * Проверяет частоту запросов через CacheService (100/мин для сессий, 20/мин для login).
  * @param {string} key
+ * @param {number} [maxRequests]
  * @returns {boolean}
  */
-function checkRateLimit(key) {
+function checkRateLimit(key, maxRequests) {
+  const limit = Number(maxRequests) || CONFIG.RATE_LIMIT_MAX_REQUESTS;
   const cache = CacheService.getScriptCache();
   const cacheKey = 'rl_' + Utilities.base64EncodeWebSafe(String(key)).slice(0, 64);
   const currentRaw = cache.get(cacheKey);
   const count = currentRaw ? Number(currentRaw) : 0;
 
-  if (count >= CONFIG.RATE_LIMIT_MAX_REQUESTS) {
+  if (count >= limit) {
     return false;
   }
 

@@ -79,9 +79,17 @@ let adminState = {
 
 let bound = false;
 let onRefreshAll = null;
+let onSubTabChange = null;
 
-export function initAdminModule(refreshCallback) {
+export function setDirectorySubTab(subTab) {
+  if (subTab === 'users' || subTab === 'classes') {
+    adminState.directorySubTab = subTab;
+  }
+}
+
+export function initAdminModule(refreshCallback, subTabCallback = null) {
   onRefreshAll = refreshCallback;
+  onSubTabChange = subTabCallback;
   if (bound) return;
   bound = true;
 
@@ -189,6 +197,9 @@ export function initAdminModule(refreshCallback) {
       const subBtn = e.target.closest('[data-dir-subtab]');
       if (subBtn) {
         adminState.directorySubTab = subBtn.getAttribute('data-dir-subtab');
+        if (typeof onSubTabChange === 'function') {
+          onSubTabChange(adminState.directorySubTab);
+        }
         renderAdminUsersTab();
         renderIcons();
         return;
@@ -254,6 +265,15 @@ export function initAdminModule(refreshCallback) {
   bindModal('editUserModal', 'editUserForm', handleEditUserSubmit);
   bindModal('editClassModal', 'editClassForm', handleEditClassSubmit);
   bindModal('parallelClassModal', 'parallelClassForm', handleParallelClassSubmit);
+
+  document.getElementById('editClassDeleteBtn')?.addEventListener('click', async () => {
+    const classId = document.getElementById('editClassId')?.value || '';
+    if (!classId) return;
+    const deleted = await handleDeleteClass(classId);
+    if (deleted) {
+      closeModal('editClassModal');
+    }
+  });
 
   // Модалка «Импорт учителей и классов из Excel»
   const dirModal = document.getElementById('excelDirectoryImportModal');
@@ -871,53 +891,65 @@ function renderClassesSubTabHtml() {
   const juniorClasses = adminState.classes.filter((c) => c.stage === 'Младшая школа');
   const seniorClasses = adminState.classes.filter((c) => c.stage === 'Старшая школа');
 
-  const renderGroup = (title, items) => `
-    <div class="card">
-      <div class="section-header">
-        <div>
-          <h3 class="section-title">${escapeHtml(title)} (${items.length})</h3>
+  const renderGroup = (title, items) => {
+    if (items.length === 0) {
+      return `
+        <div class="card">
+          <div class="section-header">
+            <h3 class="section-title">${escapeHtml(title)} (0)</h3>
+          </div>
+          <p class="section-subtitle">Классов в этом звене пока нет.</p>
         </div>
+      `;
+    }
+
+    const parallelsMap = {};
+    items.forEach((cls) => {
+      const m = String(cls.name || '').trim().match(/^(\d+)/);
+      const key = m ? m[1] : '—';
+      if (!parallelsMap[key]) parallelsMap[key] = [];
+      parallelsMap[key].push(cls);
+    });
+
+    const sortedKeys = Object.keys(parallelsMap).sort((a, b) => {
+      const na = parseInt(a, 10);
+      const nb = parseInt(b, 10);
+      if (!isNaN(na) && !isNaN(nb)) return na - nb;
+      if (!isNaN(na)) return -1;
+      if (!isNaN(nb)) return 1;
+      return a.localeCompare(b, 'ru');
+    });
+
+    const colsHtml = sortedKeys.map((numKey) => {
+      const sortedClasses = parallelsMap[numKey].slice().sort((a, b) =>
+        String(a.name || '').localeCompare(String(b.name || ''), 'ru')
+      );
+      return `
+        <div class="parallel-column">
+          <div class="parallel-header">${escapeHtml(numKey)}</div>
+          <div class="parallel-list">
+            ${sortedClasses.map((cls) => `
+              <button type="button" class="class-pill" data-action="open-edit-class" data-class-id="${escapeHtml(cls.class_id)}">
+                ${escapeHtml(cls.name)}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="card">
+        <div class="section-header">
+          <div>
+            <h3 class="section-title">${escapeHtml(title)} (${items.length})</h3>
+            <p class="section-subtitle">Нажмите на класс для редактирования или удаления</p>
+          </div>
+        </div>
+        <div class="parallel-columns-grid">${colsHtml}</div>
       </div>
-      ${items.length === 0 ? '<p class="section-subtitle">Классов в этом звене пока нет.</p>' : `
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Класс</th>
-                <th>Звено</th>
-                <th>Действия</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${items.map((cls) => `
-                <tr>
-                  <td class="td-primary">
-                    <div class="cell-title">${escapeHtml(cls.name)}</div>
-                    <div class="cell-sub">${escapeHtml(cls.class_id)}</div>
-                  </td>
-                  <td data-label="Звено">
-                    <span class="badge badge-neutral">${escapeHtml(cls.stage)}</span>
-                  </td>
-                  <td data-label="Действия">
-                    <div class="row-actions">
-                      <button type="button" class="btn btn-secondary btn-sm" data-action="open-edit-class" data-class-id="${escapeHtml(cls.class_id)}">
-                        <i data-lucide="pencil"></i>
-                        <span>Редактировать</span>
-                      </button>
-                      <button type="button" class="btn btn-ghost btn-sm" data-action="delete-class" data-class-id="${escapeHtml(cls.class_id)}">
-                        <i data-lucide="trash-2"></i>
-                        <span>Удалить</span>
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      `}
-    </div>
-  `;
+    `;
+  };
 
   return `
     <div class="card">
@@ -1194,14 +1226,18 @@ async function handleAddClass(form) {
 }
 
 async function handleDeleteClass(classId) {
-  if (!classId) return;
-  if (!window.confirm(`Удалить класс ${classId} из справочника?`)) return;
+  if (!classId) return false;
+  const cls = adminState.classes.find((c) => c.class_id === classId);
+  const label = cls ? cls.name : classId;
+  if (!window.confirm(`Удалить класс «${label}» из справочника?`)) return false;
   try {
     await apiRequest('deleteClass', { class_id: classId });
     showToast('Класс удалён.', 'success');
     if (onRefreshAll) await onRefreshAll();
+    return true;
   } catch (err) {
     showToast(err.message, 'error');
+    return false;
   }
 }
 

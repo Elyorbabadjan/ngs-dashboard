@@ -1535,6 +1535,88 @@ button, input, select, textarea {
   flex-wrap: wrap;
 }
 
+/* Столбики классов по параллелям (eMaktab SaaS) */
+.parallel-columns-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.parallel-column {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.parallel-header {
+  font-size: 22px;
+  font-weight: 700;
+  color: #9CA3AF;
+  line-height: 1.1;
+  padding: 0 4px 4px;
+  border-bottom: 1px solid var(--border-hairline);
+  font-variant-numeric: tabular-nums;
+}
+.parallel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.class-pill {
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 0.96rem;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Явный hover и тактильный пульс при нажатии на плашки, карточки и кнопки */
+.class-pill,
+.direction-pill,
+.cal-event-card,
+.attention-pill,
+.seg-btn,
+.btn-secondary {
+  transition: all 0.18s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.class-pill:hover,
+.direction-pill:hover,
+.cal-event-card:hover,
+.attention-pill:hover,
+.seg-btn:hover,
+.btn-secondary:hover:not(:disabled) {
+  background: #111827;
+  color: #FFFFFF;
+  border-color: #111827;
+  box-shadow: 0 4px 12px rgba(17, 24, 39, 0.15);
+  transform: translateY(-1px);
+}
+
+.cal-event-card:hover .cal-event-title,
+.cal-event-card:hover .cal-event-meta,
+.attention-pill:hover .attention-pill-date {
+  color: #FFFFFF;
+}
+
+.class-pill:active,
+.direction-pill:active,
+.cal-event-card:active,
+.attention-pill:active,
+.seg-btn:active,
+.btn:active:not(:disabled) {
+  transform: scale(0.96);
+  box-shadow: 0 0 0 4px rgba(17, 24, 39, 0.12);
+}
+
 /* Умный импорт из Excel */
 .modal-dialog-wide {
   max-width: 880px;
