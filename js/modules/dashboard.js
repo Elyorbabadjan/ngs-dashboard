@@ -5,7 +5,7 @@
  * Optimistic UI и галерея фотоотчёта с прямым скачиванием.
  */
 
-import { apiRequest, getLocalCache, setLocalCache } from './api.js';
+import { apiRequest, createEvent, getLocalCache, setLocalCache } from '../api.js';
 import {
   CATEGORIES,
   normalizeCategory,
@@ -455,7 +455,7 @@ function renderOverviewTab() {
   const donePercent = total > 0 ? Math.round((doneCount / total) * 100) : 0;
 
   const { lastName, firstMiddle } = splitFullName(state.currentUser?.full_name || '');
-  const greetingText = `Здравствуйте, ${firstMiddle || lastName}`;
+  const greetingText = `Здравствуйте! ${firstMiddle || lastName}!`;
   const departments = Array.from(
     new Set(events.map((ev) => String(ev.department || '').trim()).filter(Boolean))
   ).sort();
@@ -936,6 +936,8 @@ function renderTableBody() {
             const period = ev.project_type === 'long' && ev.start_date && ev.end_date
               ? `${formatDateRu(ev.start_date)} — ${formatDateRu(ev.end_date)}`
               : formatDateRu(ev.date);
+            const evDateKey = String(ev.date || ev.start_date || '').trim();
+            const isHolOrSun = isSundayIso(evDateKey) || Boolean(getHolidayByDate(evDateKey));
 
             return `
               <tr data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}" style="cursor: pointer;">
@@ -951,7 +953,9 @@ function renderTableBody() {
                   <div>${escapeHtml(respName)}</div>
                   ${ev.assistant_id ? `<div class="cell-sub">Помощник: ${escapeHtml(resolveResponsibleName(ev.assistant_id))}</div>` : ''}
                 </td>
-                <td data-label="Срок">${escapeHtml(period)}</td>
+                <td data-label="Срок">
+                  <span class="${isHolOrSun ? 'holiday-date-pill' : ''}">${escapeHtml(period)}</span>
+                </td>
                 <td data-label="Статус">
                   <span class="badge ${badge.cls}">${escapeHtml(badge.label)}</span>
                 </td>
@@ -1204,31 +1208,43 @@ function openCreateClassEventModal(presetDate = '') {
   const user = state.currentUser || {};
   const userScope = normalizeScope(user.stage);
 
-  // Фильтруем классы по звену учителя (если не 'all')
-  const availableClasses = state.classes.filter((c) => {
-    if (userScope === 'all') return true;
-    return normalizeScope(c.stage) === userScope;
+  const availableClasses = state.classes.slice().sort((a, b) => {
+    const ma = String(a.name || '').match(/^(\d+)/);
+    const mb = String(b.name || '').match(/^(\d+)/);
+    if (ma && mb && ma[1] !== mb[1]) return parseInt(ma[1], 10) - parseInt(mb[1], 10);
+    return String(a.name || '').localeCompare(String(b.name || ''), 'ru');
   });
 
   const classSelect = document.getElementById('clsEvClass');
   if (classSelect) {
     classSelect.innerHTML = availableClasses.length > 0
-      ? availableClasses.map((c) => `<option value="${escapeHtml(c.class_id)}" data-name="${escapeHtml(c.name)}" data-stage="${escapeHtml(c.stage)}">${escapeHtml(c.name)} (${escapeHtml(c.stage)})</option>`).join('')
+      ? [
+          '<option value="">Выберите класс...</option>',
+          ...availableClasses.map((c) => `<option value="${escapeHtml(c.class_id)}" data-name="${escapeHtml(c.name)}" data-stage="${escapeHtml(c.stage)}" data-badge="${escapeHtml(c.stage)}">${escapeHtml(c.name)}</option>`)
+        ].join('')
       : '<option value="">Нет классов в справочнике</option>';
   }
 
-  const respInput = document.getElementById('clsEvResponsibleName');
-  if (respInput) respInput.value = user.full_name || '';
+  const activeEmployees = Object.values(state.usersMap)
+    .filter((u) => u.status === 'Active')
+    .sort((a, b) => String(a.full_name || '').localeCompare(String(b.full_name || ''), 'ru'));
+
+  const respSelect = document.getElementById('clsEvResponsible');
+  if (respSelect) {
+    respSelect.innerHTML = [
+      '<option value="">Выберите ответственного...</option>',
+      ...activeEmployees.map((u) => `<option value="${escapeHtml(u.user_id)}" data-badge="${escapeHtml(u.department || 'Учитель')}">${escapeHtml(u.full_name)}</option>`)
+    ].join('');
+    respSelect.value = user.user_id || '';
+  }
 
   const asstSelect = document.getElementById('clsEvAssistant');
   if (asstSelect) {
-    const others = Object.values(state.usersMap).filter(
-      (u) => u.status === 'Active' && u.user_id !== user.user_id
-    );
     asstSelect.innerHTML = [
       '<option value="">Без помощника</option>',
-      ...others.map((u) => `<option value="${escapeHtml(u.user_id)}">${escapeHtml(u.full_name)} (${escapeHtml(u.department || 'Учитель')})</option>`)
+      ...activeEmployees.map((u) => `<option value="${escapeHtml(u.user_id)}" data-badge="${escapeHtml(u.department || 'Учитель')}">${escapeHtml(u.full_name)}</option>`)
     ].join('');
+    asstSelect.value = '';
   }
 
   document.getElementById('clsEvAssistantWrap')?.classList.add('hidden');
@@ -1243,7 +1259,27 @@ function openCreateClassEventModal(presetDate = '') {
   initCustomDropdowns(modal);
   initCustomDatepickers(modal);
   if (clsDateInput) syncCustomDatepicker(clsDateInput);
-  if (asstSelect) initSearchableCombobox(asstSelect, 'Без помощника');
+  if (classSelect) {
+    initSearchableCombobox(classSelect, {
+      emptyLabel: 'Выберите класс...',
+      placeholder: 'Поиск класса по цифре или букве...',
+      allowEmpty: false
+    });
+  }
+  if (respSelect) {
+    initSearchableCombobox(respSelect, {
+      emptyLabel: 'Выберите ответственного...',
+      placeholder: 'Начните вводить ФИО или кафедру...',
+      allowEmpty: false
+    });
+  }
+  if (asstSelect) {
+    initSearchableCombobox(asstSelect, {
+      emptyLabel: 'Без помощника',
+      placeholder: 'Начните вводить ФИО или кафедру...',
+      allowEmpty: true
+    });
+  }
   renderIcons();
 }
 
@@ -1354,17 +1390,25 @@ async function handleCreateClassEventSubmit(e) {
   const classId = classSelect?.value || '';
   const className = selectedOpt ? selectedOpt.getAttribute('data-name') : '';
   const classStage = selectedOpt ? selectedOpt.getAttribute('data-stage') : (state.currentUser?.stage || 'Общешкольная');
+  const responsibleId = document.getElementById('clsEvResponsible')?.value || state.currentUser?.user_id || '';
   const assistantId = document.getElementById('clsEvAssistant')?.value || '';
+  const respUser = state.usersMap[responsibleId];
+
+  if (!classId || !responsibleId) {
+    showToast('Выберите класс и ответственного сотрудника.', 'warn');
+    return;
+  }
 
   try {
-    await apiRequest('addEvent', {
+    await createEvent({
       category: 'class',
       date: dateVal,
       class_id: classId,
       class_name: className,
       stage: classStage,
-      department: state.currentUser?.department || '',
+      department: (respUser && respUser.department) || state.currentUser?.department || '',
       short_title: titleVal,
+      responsible_id: responsibleId,
       assistant_id: assistantId
     });
     document.getElementById('createClassEventModal').classList.add('hidden');

@@ -4,7 +4,7 @@
  * единым getBootstrapData и SWR-кэшированием в localStorage.
  */
 
-import { apiRequest, setUnauthorizedHandler } from './modules/api.js';
+import { getInitialData, setUnauthorizedHandler } from './api.js';
 import {
   loginWithPin,
   getSessionToken,
@@ -363,8 +363,9 @@ async function handleLoginSubmit(e) {
   try {
     const user = await loginWithPin(login, pin);
     pinInput.value = '';
-    showWelcomeScene(user);
-    await enterApplication(user, false);
+    const dataFetchPromise = enterApplication(user, false, true);
+    showWelcomeScene(user, dataFetchPromise);
+    await dataFetchPromise;
   } catch (err) {
     if (errorBox) {
       const msgEl = errorBox.querySelector('span');
@@ -381,7 +382,7 @@ async function handleLoginSubmit(e) {
   }
 }
 
-async function enterApplication(user, isBootstrap) {
+async function enterApplication(user, isBootstrap, suppressPreloader = false) {
   appState.user = user;
   const roles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : ['teacher'];
   appState.activeRole = roles[0];
@@ -421,13 +422,13 @@ async function enterApplication(user, isBootstrap) {
     appState.hasRenderedData = false;
   }
 
-  const useBootPreloader = !hasCache && isBootstrap;
+  const useBootPreloader = !hasCache && isBootstrap && !suppressPreloader;
   if (useBootPreloader) {
     showBootPreloader();
   }
 
   try {
-    await refreshWorkspaceData(false, hasCache || isBootstrap);
+    await refreshWorkspaceData(false, hasCache || isBootstrap || suppressPreloader);
   } finally {
     if (useBootPreloader) {
       hideBootPreloader();
@@ -474,7 +475,7 @@ function formatWelcomeGreeting(fullName) {
   return `${honorific} ${targetName.toUpperCase()}`;
 }
 
-function showWelcomeScene(user) {
+function showWelcomeScene(user, dataFetchPromise = Promise.resolve()) {
   const overlay = document.getElementById('welcomeSceneOverlay');
   const line1 = document.getElementById('welcomeLine1');
   if (!overlay || !line1) return;
@@ -495,7 +496,10 @@ function showWelcomeScene(user) {
 
   overlay.classList.remove('is-fading-out', 'hidden');
 
+  let dismissed = false;
   const dismissWelcome = () => {
+    if (dismissed) return;
+    dismissed = true;
     if (welcomeHideTimer) {
       clearTimeout(welcomeHideTimer);
       welcomeHideTimer = null;
@@ -507,8 +511,24 @@ function showWelcomeScene(user) {
     }, 400);
   };
 
-  overlay.onclick = dismissWelcome;
-  welcomeHideTimer = setTimeout(dismissWelcome, 2200);
+  const minWelcomeDelay = new Promise((resolve) => {
+    welcomeHideTimer = setTimeout(resolve, 2200);
+  });
+
+  let dataReady = false;
+  Promise.resolve(dataFetchPromise).catch(() => {}).finally(() => {
+    dataReady = true;
+  });
+
+  overlay.onclick = () => {
+    if (dataReady) {
+      dismissWelcome();
+    }
+  };
+
+  Promise.all([minWelcomeDelay, Promise.resolve(dataFetchPromise).catch(() => {})]).then(() => {
+    dismissWelcome();
+  });
 }
 
 function startAutoSync() {
@@ -782,7 +802,7 @@ async function refreshWorkspaceData(notify = false, silent = false) {
   appState.syncInFlight = true;
 
   try {
-    const res = await apiRequest('getBootstrapData', {}, { silentLoader: silent && appState.hasRenderedData });
+    const res = await getInitialData({ silentLoader: silent && appState.hasRenderedData });
     appState.lastSyncAt = Date.now();
     const data = res.data || {};
     const freshUser = data.user || appState.user;

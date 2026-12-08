@@ -322,8 +322,8 @@ button, input, select, textarea {
   align-items: center;
   gap: 10px;
   color: var(--text-primary);
-  animation: ngs-breathe 1.4s ease-in-out infinite alternate;
-  will-change: transform;
+  animation: login-fade-up 420ms cubic-bezier(0.16, 1, 0.3, 1) both, ngs-breathe 1.6s ease-in-out 420ms infinite alternate;
+  will-change: transform, opacity;
 }
 @keyframes ngs-breathe {
   from { transform: scale(0.96); }
@@ -1472,9 +1472,21 @@ button, input, select, textarea {
 .calendar-month-grid .cal-month-cell:nth-child(7n) {
   background-color: #F3F4F6 !important;
 }
+.cal-month-cell.is-holiday,
+.cal-month-cell.is-sunday,
+.cal-month-cell.is-outside.is-sunday,
+.cal-month-cell.is-today.is-sunday,
+.calendar-month-grid .cal-month-cell:nth-child(7n) {
+  background-color: rgba(239, 68, 68, 0.08) !important;
+}
+.cal-month-cell.is-holiday .cal-month-date,
 .cal-month-cell.is-sunday .cal-month-date,
 .calendar-month-grid .cal-month-cell:nth-child(7n) .cal-month-date {
-  color: #64748B !important;
+  color: #DC2626 !important;
+}
+.calendar-month-weekday.is-sunday {
+  background: rgba(239, 68, 68, 0.08);
+  color: #DC2626;
 }
 .cal-month-head {
   display: flex;
@@ -1547,8 +1559,9 @@ button, input, select, textarea {
 }
 
 .cal-holiday-card {
-  background: #E5E7EB;
-  color: #1E293B;
+  background: rgba(239, 68, 68, 0.12);
+  border-left: 3px solid #EF4444;
+  color: #DC2626;
   border-radius: 8px;
   padding: 6px 8px;
   white-space: normal;
@@ -1560,16 +1573,25 @@ button, input, select, textarea {
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: #64748B;
-  font-weight: 600;
+  color: #DC2626;
+  font-weight: 700;
   line-height: 1.2;
 }
 .cal-holiday-title {
   font-size: 12px;
   font-weight: 600;
-  color: #1E293B;
+  color: #B91C1C;
   line-height: 1.25;
   margin-top: 2px;
+}
+.holiday-date-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 6px;
+  border-left: 3px solid #EF4444;
+  background: rgba(239, 68, 68, 0.1);
+  color: #DC2626;
+  font-weight: 600;
 }
 
 .cal-event-card {
@@ -3131,17 +3153,26 @@ html.theme-collapsing::view-transition-new(root) { z-index: 1; }
 [data-theme="dark"] .calendar-month-grid .cal-month-cell:nth-child(7n),
 [data-theme="dark"] .calendar-month-weekday.is-sunday,
 [data-theme="dark"] .cal-month-cell.is-holiday {
-  background-color: #0F172A !important;
+  background-color: rgba(239, 68, 68, 0.14) !important;
+}
+[data-theme="dark"] .cal-month-cell.is-holiday .cal-month-date,
+[data-theme="dark"] .cal-month-cell.is-sunday .cal-month-date,
+[data-theme="dark"] .calendar-month-grid .cal-month-cell:nth-child(7n) .cal-month-date,
+[data-theme="dark"] .calendar-month-weekday.is-sunday {
+  color: #F87171 !important;
 }
 [data-theme="dark"] .cal-holiday-card {
-  background: #1E293B;
-  color: #F1F5F9;
+  background: rgba(239, 68, 68, 0.16);
+  border-left: 3px solid #EF4444;
+  color: #F87171;
 }
-[data-theme="dark"] .cal-holiday-label {
-  color: #94A3B8;
+[data-theme="dark"] .cal-holiday-label,
+[data-theme="dark"] .cal-holiday-title,
+[data-theme="dark"] .holiday-date-pill {
+  color: #F87171;
 }
-[data-theme="dark"] .cal-holiday-title {
-  color: #F1F5F9;
+[data-theme="dark"] .holiday-date-pill {
+  background: rgba(239, 68, 68, 0.16);
 }
 [data-theme="dark"] .cal-event-card.cat-school { background: rgba(37, 99, 235, 0.14); }
 [data-theme="dark"] .cal-event-card.cat-class { background: rgba(5, 150, 105, 0.14); }
@@ -3433,9 +3464,9 @@ html.theme-collapsing::view-transition-new(root) { z-index: 1; }
   font-weight: 700;
 }
 .dp-day-btn.is-disabled {
-  color: #94A3B8;
-  background: #F3F4F6;
-  opacity: 0.65;
+  color: #DC2626;
+  background: rgba(239, 68, 68, 0.08);
+  opacity: 0.9;
   cursor: not-allowed;
 }
 .dp-footer {
@@ -3475,8 +3506,59 @@ html.theme-collapsing::view-transition-new(root) { z-index: 1; }
   color: #F8FAFC;
 }
 [data-theme="dark"] .dp-day-btn.is-disabled {
-  background: #0F172A;
+  background: rgba(239, 68, 68, 0.14);
+  color: #F87171;
+}
+
+/* Выделение выбранного сотрудника/класса и бейджи в Combobox */
+.custom-combobox-input {
+  padding-right: 36px;
+}
+.custom-combobox.is-selected-item .custom-combobox-input {
+  border-color: var(--accent-primary);
+  background: rgba(30, 41, 59, 0.04);
+  font-weight: 600;
+  padding-right: 140px;
+}
+[data-theme="dark"] .custom-combobox.is-selected-item .custom-combobox-input {
+  border-color: #64748B;
+  background: rgba(148, 163, 184, 0.08);
+}
+.custom-combobox-badge {
+  position: absolute;
+  right: 36px;
+  max-width: 105px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: #E2E8F0;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+}
+[data-theme="dark"] .custom-combobox-badge {
+  background: #1E293B;
+  color: #CBD5E1;
+}
+.combobox-opt-badge {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: #F1F5F9;
   color: #475569;
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+[data-theme="dark"] .combobox-opt-badge {
+  background: #1E293B;
+  color: #94A3B8;
 }
 
 /* Умный поиск помощника (Combobox) */

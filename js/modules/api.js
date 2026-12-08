@@ -174,3 +174,52 @@ export async function apiRequest(action, payload = {}, options = {}) {
     }
   }
 }
+
+// === Единый слой API для подготовки к миграции на Vercel / PostgreSQL ===
+
+export const api = {
+  login: (login, pin) => apiRequest('login', { login, pin }, { skipAuthRedirect: true, silentLoader: true }),
+  logout: () => apiRequest('logout', {}, { skipAuthRedirect: true, silentLoader: true }),
+  getInitialData: (options = {}) => apiRequest('getBootstrapData', {}, options),
+
+  createEvent: (payload) => apiRequest('addEvent', payload),
+  updateEvent: (payload) => apiRequest('updateEvent', payload),
+  deleteEvent: (eventId) => apiRequest('deleteEvent', { event_id: eventId }),
+  bulkCreateEvents: (eventsArray) => apiRequest('bulkCreateEvents', { eventsArray }),
+  bulkAddEvents: (events) => apiRequest('bulkAddEvents', { events }),
+  completePrepStep: (eventId, prepDate, done = true) =>
+    apiRequest('completePrepStep', { event_id: eventId, prep_date: prepDate, done }),
+
+  saveUser: (payload) => (payload && payload.user_id ? apiRequest('updateUser', payload) : apiRequest('addUser', payload)),
+  bulkCreateUsers: (usersArray) => apiRequest('bulkCreateUsers', { usersArray }),
+  deleteUser: (userId) => apiRequest('deleteUser', { user_id: userId }),
+  resetUserPin: (userId, newPin) => apiRequest('resetUserPin', { user_id: userId, newPin }),
+  bulkUpgradeSixDigitPins: () => apiRequest('bulkUpgradeSixDigitPins', {}),
+
+  addClass: (name, stage) => apiRequest('addClass', { name, stage }),
+  updateClass: (classId, name, stage) => apiRequest('updateClass', { class_id: classId, name, stage }),
+  deleteClass: (classId) => apiRequest('deleteClass', { class_id: classId }),
+  bulkCreateClasses: (classesArray) => apiRequest('bulkCreateClasses', { classesArray }),
+
+  setDepartmentHead: (department, userId) => apiRequest('setDepartmentHead', { department, user_id: userId }),
+  setHomeroomClass: (userId, className) => apiRequest('setHomeroomClass', { user_id: userId, class_name: className }),
+
+  setHoliday: (date, title) => apiRequest('setHoliday', { date, title }),
+  removeHoliday: (date) => apiRequest('removeHoliday', { date }),
+
+  uploadReport: (payload, options = {}) => apiRequest('uploadPhotoReport', payload, options),
+  deleteReport: (eventId, reportId) => apiRequest('deletePhotoReport', { event_id: eventId, report_id: reportId }),
+
+  resetServerCache: () => apiRequest('resetServerCache', {})
+};
+
+export const {
+  login,
+  getInitialData,
+  createEvent,
+  updateEvent,
+  deleteEvent,
+  saveUser,
+  uploadReport,
+  deleteReport
+} = api;

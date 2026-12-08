@@ -37,16 +37,15 @@
   <!-- ===== ЦЕНТРАЛЬНЫЙ ЛОГО-ПРЕЛОАДЕР NGS ===== -->
   <div id="ngsBootPreloader" class="ngs-preloader hidden" aria-hidden="true">
     <div class="ngs-preloader-inner">
-      <div class="ngs-preloader-logo-row">
-        <svg class="ngs-svg-book" viewBox="0 0 64 46" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-          <path class="ngs-book-stroke" d="M32 10C26 5.5 16 4.5 6 7V38C16 35.5 26 36.5 32 41C38 36.5 48 35.5 58 38V7C48 4.5 38 5.5 32 10Z" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
-          <path class="ngs-book-stroke ngs-book-spine" d="M32 10V41" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
-          <path class="ngs-book-stroke ngs-book-line" d="M12 15C17 13.8 23 14.2 27 16.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-          <path class="ngs-book-stroke ngs-book-line" d="M52 15C47 13.8 41 14.2 37 16.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
-        </svg>
-        <span class="ngs-preloader-monogram">NGS</span>
+      <div class="brand-lockup ngs-preloader-lockup">
+        <div class="brand-book-frame brand-book-frame-login">
+          <img src="assets/logo.png" alt="NGS" class="brand-book-img" />
+        </div>
+        <div class="brand-lockup-divider">
+          <span>NEW GENERATION</span>
+          <span>SCHOOL</span>
+        </div>
       </div>
-      <div class="ngs-preloader-label">NEW GENERATION SCHOOL</div>
     </div>
   </div>
 
@@ -505,15 +504,15 @@
         </div>
         <div class="form-group">
           <label for="clsEvClass">Класс</label>
-          <select id="clsEvClass" name="class_id" class="select" required></select>
+          <select id="clsEvClass" name="class_id" class="select" data-native="true" required></select>
         </div>
         <div class="form-group">
           <label for="clsEvTitle">Название мероприятия</label>
           <input id="clsEvTitle" name="short_title" type="text" class="input" placeholder="Например: Классный час о профессиях" required />
         </div>
         <div class="form-group">
-          <label for="clsEvResponsibleName">Ответственный</label>
-          <input id="clsEvResponsibleName" type="text" class="input" readonly />
+          <label for="clsEvResponsible">Ответственный</label>
+          <select id="clsEvResponsible" name="responsible_id" class="select" data-native="true" required></select>
         </div>
         <div class="form-group">
           <button type="button" id="toggleAssistantBtn" class="btn btn-secondary btn-sm" style="align-self: flex-start;">
@@ -522,7 +521,7 @@
           </button>
           <div id="clsEvAssistantWrap" class="hidden" style="margin-top: 8px;">
             <label for="clsEvAssistant">Учитель-помощник (необязательно)</label>
-            <select id="clsEvAssistant" name="assistant_id" class="select"></select>
+            <select id="clsEvAssistant" name="assistant_id" class="select" data-native="true"></select>
           </div>
         </div>
         <div class="form-actions">
