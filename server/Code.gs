@@ -282,8 +282,8 @@ function handleLogin(payload) {
     const storedPlain = String(user.PIN_Plain || '').trim();
     let isMatch = constantTimeEquals(inputHash, storedHash);
 
-    // Для admin: если PIN_Hash не совпал, проверяем PIN_Plain и автообновляем PIN_Hash
-    if (!isMatch && isAdminAccount && storedPlain && constantTimeEquals(pin, storedPlain)) {
+    // Если PIN_Hash не совпал, проверяем PIN_Plain и автоматически обновляем PIN_Hash
+    if (!isMatch && storedPlain && constantTimeEquals(pin, storedPlain)) {
       isMatch = true;
       updateRecordById(usersSheet, 'User_ID', userId, { PIN_Hash: inputHash });
     }

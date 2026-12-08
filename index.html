@@ -39,11 +39,43 @@
   <!-- Контейнер всплывающих уведомлений -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
+  <!-- ===== ЛОГО-ПРЕЛОАДЕР NGS (ПРИ ПЕРВИЧНОЙ ЗАГРУЗКЕ) ===== -->
+  <div id="ngsBootPreloader" class="ngs-preloader hidden" aria-hidden="true">
+    <div class="ngs-preloader-inner">
+      <svg class="ngs-svg-book" viewBox="0 0 64 46" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <path class="ngs-book-stroke" d="M32 10C26 5.5 16 4.5 6 7V38C16 35.5 26 36.5 32 41C38 36.5 48 35.5 58 38V7C48 4.5 38 5.5 32 10Z" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+        <path class="ngs-book-stroke ngs-book-spine" d="M32 10V41" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
+        <path class="ngs-book-stroke ngs-book-line" d="M12 15C17 13.8 23 14.2 27 16.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+        <path class="ngs-book-stroke ngs-book-line" d="M52 15C47 13.8 41 14.2 37 16.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+      </svg>
+      <div class="ngs-preloader-label">NEW GENERATION SCHOOL</div>
+    </div>
+  </div>
+
+  <!-- ===== ИМЕННОЕ ПРИВЕТСТВИЕ ПОСЛЕ ВХОДА ===== -->
+  <div id="welcomeSceneOverlay" class="welcome-scene hidden" role="dialog" aria-modal="true" aria-label="Приветствие">
+    <div class="welcome-scene-card">
+      <div id="welcomeLine1" class="welcome-line welcome-line-1"></div>
+      <div class="welcome-line welcome-line-2">ДОБРО ПОЖАЛОВАТЬ В ЭКОСИСТЕМУ</div>
+      <div class="welcome-line welcome-line-3">
+        <div class="brand-lockup brand-lockup-compact" style="justify-content: center;">
+          <div class="brand-book-frame brand-book-frame-sm">
+            <img src="assets/logo.png" alt="NGS" class="brand-book-img" />
+          </div>
+          <div class="brand-lockup-divider">
+            <span>NEW GENERATION</span>
+            <span>SCHOOL</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ===== ЭКРАН ВХОДА (AUTH) ===== -->
   <section id="loginScreen" class="login-screen">
     <div class="login-card">
       <div class="login-brand">
-        <button type="button" class="brand-refresh-btn brand-lockup-btn" data-action="reload-app" title="Обновить приложение" aria-label="Обновить приложение">
+        <button type="button" class="brand-refresh-btn brand-lockup-btn login-stagger-1" data-action="reload-app" title="Обновить приложение" aria-label="Обновить приложение">
           <div class="brand-lockup">
             <div class="brand-book-frame brand-book-frame-login">
               <img src="assets/logo.png" alt="NGS" class="brand-book-img" />
@@ -54,7 +86,7 @@
             </div>
           </div>
         </button>
-        <p class="brand-caption">Единая школьная платформа</p>
+        <p class="brand-caption login-stagger-2">Добро пожаловать в единую экосистему</p>
       </div>
 
       <div id="loginError" class="form-error hidden" role="alert">
@@ -62,7 +94,7 @@
         <span></span>
       </div>
 
-      <form id="loginForm" autocomplete="off">
+      <form id="loginForm" class="login-stagger-3" autocomplete="off">
         <div class="form-group">
           <label for="loginInput">Логин сотрудника</label>
           <div class="input-icon-wrap">

@@ -333,6 +333,7 @@ async function handleLoginSubmit(e) {
   try {
     const user = await loginWithPin(login, pin);
     pinInput.value = '';
+    showWelcomeScene(user);
     await enterApplication(user, false);
   } catch (err) {
     if (errorBox) {
@@ -390,7 +391,94 @@ async function enterApplication(user, isBootstrap) {
     appState.hasRenderedData = false;
   }
 
-  await refreshWorkspaceData(false, hasCache || isBootstrap);
+  const useBootPreloader = !hasCache && isBootstrap;
+  if (useBootPreloader) {
+    showBootPreloader();
+  }
+
+  try {
+    await refreshWorkspaceData(false, hasCache || isBootstrap);
+  } finally {
+    if (useBootPreloader) {
+      hideBootPreloader();
+    }
+  }
+}
+
+let welcomeHideTimer = null;
+
+function showBootPreloader() {
+  const el = document.getElementById('ngsBootPreloader');
+  if (!el) return;
+  el.classList.remove('is-fading-out', 'hidden');
+}
+
+function hideBootPreloader() {
+  const el = document.getElementById('ngsBootPreloader');
+  if (!el || el.classList.contains('hidden')) return;
+  el.classList.add('is-fading-out');
+  setTimeout(() => {
+    el.classList.add('hidden');
+    el.classList.remove('is-fading-out');
+  }, 360);
+}
+
+function formatWelcomeGreeting(fullName) {
+  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+  let targetName = '';
+  let checkWord = '';
+
+  if (parts.length >= 3) {
+    targetName = `${parts[1]} ${parts[2]}`;
+    checkWord = parts[2].toLowerCase();
+  } else if (parts.length === 2) {
+    targetName = parts[1];
+    checkWord = parts[1].toLowerCase();
+  } else {
+    targetName = parts[0] || 'КОЛЛЕГА';
+    checkWord = targetName.toLowerCase();
+  }
+
+  const isFemale = /(овна|евна|ична|кызы|кизи)$/.test(checkWord);
+  const honorific = isFemale ? 'УВАЖАЕМАЯ' : 'УВАЖАЕМЫЙ';
+  return `${honorific} ${targetName.toUpperCase()}`;
+}
+
+function showWelcomeScene(user) {
+  const overlay = document.getElementById('welcomeSceneOverlay');
+  const line1 = document.getElementById('welcomeLine1');
+  if (!overlay || !line1) return;
+
+  if (welcomeHideTimer) {
+    clearTimeout(welcomeHideTimer);
+    welcomeHideTimer = null;
+  }
+
+  line1.textContent = formatWelcomeGreeting(user && user.full_name);
+
+  // Перезапускаем CSS-анимации строк при каждом входе
+  overlay.querySelectorAll('.welcome-line').forEach((el) => {
+    el.style.animation = 'none';
+    void el.offsetWidth;
+    el.style.animation = '';
+  });
+
+  overlay.classList.remove('is-fading-out', 'hidden');
+
+  const dismissWelcome = () => {
+    if (welcomeHideTimer) {
+      clearTimeout(welcomeHideTimer);
+      welcomeHideTimer = null;
+    }
+    overlay.classList.add('is-fading-out');
+    setTimeout(() => {
+      overlay.classList.add('hidden');
+      overlay.classList.remove('is-fading-out');
+    }, 400);
+  };
+
+  overlay.onclick = dismissWelcome;
+  welcomeHideTimer = setTimeout(dismissWelcome, 2200);
 }
 
 function startAutoSync() {
@@ -418,7 +506,15 @@ function showLoginScreen(message) {
   clearSavedRoute();
 
   document.getElementById('appShell').classList.add('hidden');
-  document.getElementById('loginScreen').classList.remove('hidden');
+  const loginScreen = document.getElementById('loginScreen');
+  if (loginScreen) {
+    loginScreen.classList.remove('hidden');
+    loginScreen.querySelectorAll('.login-stagger-1, .login-stagger-2, .login-stagger-3').forEach((el) => {
+      el.style.animation = 'none';
+      void el.offsetWidth;
+      el.style.animation = '';
+    });
+  }
 
   const errorBox = document.getElementById('loginError');
   if (errorBox) {

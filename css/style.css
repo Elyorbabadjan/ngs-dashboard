@@ -232,8 +232,9 @@ button, input, select, textarea {
   padding-left: 4px;
 }
 
-/* ===== Экран входа (Auth) ===== */
+/* ===== Экран входа (Auth) с живым пульсирующим фоном ===== */
 .login-screen {
+  position: relative;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -241,11 +242,66 @@ button, input, select, textarea {
   justify-content: center;
   padding: 24px 16px;
   background-color: var(--bg-canvas);
-  background-image: radial-gradient(#D1D5DB 1px, transparent 1px);
-  background-size: 24px 24px;
+  overflow: hidden;
+}
+
+.login-screen::before,
+.welcome-scene::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(#CBD5E1 1.25px, transparent 1.25px),
+    radial-gradient(#94A3B8 1px, transparent 1px);
+  background-size: 24px 24px, 48px 48px;
+  background-position: 0 0, 12px 12px;
+  animation: dots-pulse 5.5s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.login-screen::after,
+.welcome-scene::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 50% 45%, rgba(30, 41, 59, 0.08) 0%, transparent 62%);
+  animation: glow-breathe 5.5s ease-in-out infinite;
+  pointer-events: none;
+  z-index: 0;
+}
+
+[data-theme="dark"] .login-screen::before,
+[data-theme="dark"] .welcome-scene::before {
+  background-image:
+    radial-gradient(#334155 1.25px, transparent 1.25px),
+    radial-gradient(#1E293B 1px, transparent 1px);
+}
+
+[data-theme="dark"] .login-screen::after,
+[data-theme="dark"] .welcome-scene::after {
+  background: radial-gradient(circle at 50% 45%, rgba(148, 163, 184, 0.12) 0%, transparent 62%);
+}
+
+@keyframes dots-pulse {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.015);
+  }
+}
+
+@keyframes glow-breathe {
+  0%, 100% { opacity: 0.6; }
+  50% { opacity: 1; }
 }
 
 .login-card {
+  position: relative;
+  z-index: 2;
   width: 100%;
   max-width: 460px;
   background: var(--bg-card);
@@ -253,6 +309,141 @@ button, input, select, textarea {
   border-radius: var(--radius-lg);
   padding: 40px 32px;
   box-shadow: 0 20px 40px -15px rgba(17, 24, 39, 0.08);
+}
+
+@keyframes login-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0px);
+  }
+}
+
+.login-stagger-1 {
+  animation: login-fade-up 540ms cubic-bezier(0.16, 1, 0.3, 1) 0ms both;
+}
+.login-stagger-2 {
+  animation: login-fade-up 540ms cubic-bezier(0.16, 1, 0.3, 1) 140ms both;
+}
+.login-stagger-3 {
+  animation: login-fade-up 540ms cubic-bezier(0.16, 1, 0.3, 1) 280ms both;
+}
+
+/* ===== Лого-прелоадер NGS при первичной загрузке ===== */
+.ngs-preloader {
+  position: fixed;
+  inset: 0;
+  z-index: 9500;
+  background: var(--bg-canvas);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+  transition: opacity 0.35s ease;
+}
+.ngs-preloader.is-fading-out {
+  opacity: 0;
+  pointer-events: none;
+}
+.ngs-preloader-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  color: var(--text-primary);
+}
+.ngs-svg-book {
+  width: 72px;
+  height: 52px;
+}
+.ngs-book-stroke {
+  stroke-dasharray: 220;
+  stroke-dashoffset: 220;
+  animation: ngs-draw-stroke 1.15s cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.ngs-book-spine {
+  animation-delay: 180ms;
+}
+.ngs-book-line {
+  animation-delay: 320ms;
+}
+@keyframes ngs-draw-stroke {
+  to { stroke-dashoffset: 0; }
+}
+.ngs-preloader-label {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  animation: login-fade-up 500ms cubic-bezier(0.16, 1, 0.3, 1) 200ms both;
+}
+
+/* ===== Сцена именного приветствия после входа ===== */
+.welcome-scene {
+  position: fixed;
+  inset: 0;
+  z-index: 9600;
+  background-color: var(--bg-canvas);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  cursor: pointer;
+  overflow: hidden;
+  opacity: 1;
+  transition: opacity 0.4s ease;
+}
+.welcome-scene.is-fading-out {
+  opacity: 0;
+  pointer-events: none;
+}
+.welcome-scene-card {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: 680px;
+}
+@keyframes welcome-fade-blur {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0px);
+  }
+}
+.welcome-line-1 {
+  font-size: clamp(1.35rem, 3vw, 2rem);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-primary);
+  animation: welcome-fade-blur 560ms cubic-bezier(0.16, 1, 0.3, 1) 0ms both;
+}
+.welcome-line-2 {
+  font-size: clamp(0.95rem, 1.8vw, 1.15rem);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  animation: welcome-fade-blur 560ms cubic-bezier(0.16, 1, 0.3, 1) 220ms both;
+}
+.welcome-line-3 {
+  margin-top: 8px;
+  animation: welcome-fade-blur 560ms cubic-bezier(0.16, 1, 0.3, 1) 440ms both;
 }
 
 .login-brand {
