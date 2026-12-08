@@ -163,6 +163,8 @@ function doPost(e) {
         return jsonResponse(handleDeleteEvent(payload));
       case 'uploadPhotoReport':
         return jsonResponse(handleUploadPhotoReport(payload));
+      case 'deletePhotoReport':
+        return jsonResponse(handleDeletePhotoReport(payload));
       case 'completePrepStep':
         return jsonResponse(handleCompletePrepStep(payload));
       case 'getClasses':
@@ -580,6 +582,9 @@ function handleAddUser(payload) {
   if (!normalizedRoles.ok) {
     return { ok: false, code: 400, error: normalizedRoles.error };
   }
+  if (normalizedRoles.roles.indexOf('admin') !== -1) {
+    return { ok: false, code: 403, error: 'Назначение роли admin через интерфейс запрещено.' };
+  }
 
   const pinCheck = validatePinForRoles(pin, normalizedRoles.roles);
   if (!pinCheck.ok) {
@@ -700,6 +705,10 @@ function handleUpdateUser(payload) {
       if (!normalizedRoles.ok) {
         return { ok: false, code: 400, error: normalizedRoles.error };
       }
+      const existingRoles = parseRoles(targetRecord.data.Roles);
+      if (normalizedRoles.roles.indexOf('admin') !== -1 && existingRoles.indexOf('admin') === -1) {
+        return { ok: false, code: 403, error: 'Назначение роли admin другим сотрудникам запрещено.' };
+      }
       updates.Roles = normalizedRoles.roles.join(',');
     }
 
@@ -807,7 +816,7 @@ function handleBulkCreateUsers(payload) {
       const pin = String(item.pin || '').trim();
       const roleRes = normalizeAndValidateRoles(item.role || item.roles || 'teacher');
 
-      if (!login || !fullName || !pin || !roleRes.ok) {
+      if (!login || !fullName || !pin || !roleRes.ok || roleRes.roles.indexOf('admin') !== -1) {
         skipped.push(login || ('Строка ' + (i + 1)));
         continue;
       }
@@ -1325,11 +1334,12 @@ function handleUpdateEvent(payload) {
 
 /**
  * Удаляет мероприятие из Events_Plan строго по Event_ID с записью в Audit_Log.
+ * Доступно ТОЛЬКО роли admin.
  * @param {Object} payload
  * @returns {Object}
  */
 function handleDeleteEvent(payload) {
-  const auth = requireAuthorizedUser(payload, ['admin', 'org_admin'], 'deleteEvent');
+  const auth = requireAuthorizedUser(payload, ['admin'], 'deleteEvent');
   if (!auth.ok) {
     return auth;
   }
@@ -1593,6 +1603,63 @@ function getRootDriveFolderId() {
     throw new Error('Не настроено свойство скрипта: ROOT_DRIVE_FOLDER_ID / DRIVE_FOLDER_ID');
   }
   return folderId;
+}
+
+/**
+ * Удаляет загруженный фотоотчёт мероприятия и возвращает статус мероприятия в Pending (Запланировано).
+ * Доступно ТОЛЬКО роли admin.
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleDeletePhotoReport(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'deletePhotoReport');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const eventId = String(payload.event_id || payload.id || '').trim();
+  if (!eventId) {
+    return { ok: false, code: 400, error: 'Укажите event_id мероприятия.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+  try {
+    const ss = getCoreSpreadsheet();
+    const eventsSheet = ensureSingleSheet(ss, SHEETS.EVENTS_PLAN);
+    const eventRecord = findRecordByField(eventsSheet, 'Event_ID', eventId, false);
+    if (!eventRecord) {
+      return { ok: false, code: 404, error: 'Мероприятие не найдено.' };
+    }
+
+    const reportsSheet = ss.getSheetByName(SHEETS.PHOTO_REPORTS);
+    if (reportsSheet && reportsSheet.getLastRow() >= 2) {
+      deleteRecordById(reportsSheet, 'Event_ID', eventId);
+    }
+
+    const nowTs = formatTimestamp(new Date());
+    updateRecordById(eventsSheet, 'Event_ID', eventId, {
+      Status: 'Pending',
+      Progress: 0,
+      Updated_At: nowTs
+    });
+
+    writeAuditLog(
+      ss,
+      String(auth.user.User_ID),
+      'admin',
+      'REPORT_DELETE',
+      'Удалён фотоотчёт по мероприятию ' + eventId + ', статус возвращён в Pending'
+    );
+
+    return {
+      ok: true,
+      code: 200,
+      data: { event_id: eventId, status: 'Pending', progress: 0 }
+    };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /**

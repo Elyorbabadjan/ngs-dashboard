@@ -13,6 +13,7 @@ import {
   normalizeScope,
   getScopeLabel,
   findBlockingSchoolEvent,
+  splitFullName,
   escapeHtml,
   formatDateRu,
   isEventDone,
@@ -232,6 +233,33 @@ export function initDashboardModule(refreshCallback) {
     });
   }
 
+  const detailDeleteReportBtn = document.getElementById('detailDeleteReportBtn');
+  if (detailDeleteReportBtn) {
+    detailDeleteReportBtn.addEventListener('click', async () => {
+      if (!state.detailEvent || state.activeRole !== 'admin') return;
+      const eventId = state.detailEvent.event_id;
+      if (!window.confirm('Удалить фотоотчёт и вернуть мероприятие в статус «Запланировано»?')) {
+        return;
+      }
+      try {
+        await apiRequest('deletePhotoReport', { event_id: eventId });
+        state.detailEvent.status = 'Pending';
+        state.detailEvent.progress = 0;
+        state.detailEvent.file_ids = [];
+        state.detailEvent.file_urls = [];
+        state.detailEvent.download_urls = [];
+        if (state.currentUser?.user_id) {
+          saveCachedEvents(state.currentUser.user_id, state.events);
+        }
+        closeEventDetailsModal();
+        showToast('Фотоотчёт удалён, статус возвращён в «Запланировано».', 'success');
+        if (typeof onDataUpdated === 'function') await onDataUpdated();
+      } catch (err) {
+        showToast(err.message || 'Не удалось удалить фотоотчёт.', 'error');
+      }
+    });
+  }
+
   // Модалка «Добавить мероприятие с классом» (учитель)
   const clsModal = document.getElementById('createClassEventModal');
   if (clsModal) {
@@ -357,26 +385,26 @@ function renderOverviewTab() {
 
   const events = state.events;
   const total = events.length;
-  const reviewCount = events.filter((ev) => String(ev.status || '').trim().toLowerCase() === 'на проверке').length;
   const doneCount = events.filter((ev) => isEventDone(ev.status)).length;
+  const plannedCount = total - doneCount;
   const overdueCount = events.filter((ev) => isEventOverdue(ev)).length;
   const donePercent = total > 0 ? Math.round((doneCount / total) * 100) : 0;
 
-  const greetingInfo = buildGreetingInfo(total);
+  const { lastName, firstMiddle } = splitFullName(state.currentUser?.full_name || '');
+  const greetingText = `Здравствуйте, ${firstMiddle || lastName}`;
   const departments = Array.from(
     new Set(events.map((ev) => String(ev.department || '').trim()).filter(Boolean))
   ).sort();
   const statuses = Array.from(
     new Set(events.map((ev) => String(ev.status || 'Pending').trim()).filter(Boolean))
-  );
+  ).filter((s) => s.toLowerCase() !== 'на проверке');
 
   const isTeacher = state.activeRole === 'teacher';
 
   container.innerHTML = `
     <div class="dashboard-greeting-bar">
       <div>
-        <div class="meta-overline">${escapeHtml(greetingInfo.overline)}</div>
-        <h1 class="greeting-title">${escapeHtml(greetingInfo.greeting)}</h1>
+        <h1 class="greeting-title">${escapeHtml(greetingText)}</h1>
       </div>
       ${isTeacher ? `
         <button type="button" class="btn btn-primary" data-action="open-create-class-event">
@@ -417,16 +445,16 @@ function renderOverviewTab() {
       <div class="kpi-card">
         <div class="kpi-top">
           <div class="kpi-top-left">
-            <i data-lucide="clock"></i>
-            <span>На проверке</span>
+            <i data-lucide="calendar-clock"></i>
+            <span>Запланировано</span>
           </div>
           <svg class="kpi-spark" viewBox="0 0 48 20" fill="none">
-            <path d="M2 14L12 14L22 9L34 11L46 5" stroke="#F97316" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M2 14L12 14L22 9L34 11L46 5" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </div>
         <div class="kpi-bottom">
-          <div class="kpi-value">${reviewCount}</div>
-          <span class="badge ${reviewCount > 0 ? 'badge-deadline' : 'badge-neutral'}">${reviewCount > 0 ? 'Ожидают' : 'Чисто'}</span>
+          <div class="kpi-value">${plannedCount}</div>
+          <span class="badge badge-progress">Ожидают</span>
         </div>
       </div>
 
@@ -532,13 +560,11 @@ function renderProgressArcSvg(percent) {
 
 function renderAttentionBlock(events) {
   const todayIso = toIsoDate(new Date());
-  const isManager = isManagerRole(state.activeRole);
 
   const urgentItems = events.filter((ev) => {
     if (isEventDone(ev.status)) return false;
     const statusLow = String(ev.status || '').trim().toLowerCase();
-    if (isManager && statusLow === 'на проверке') return true;
-    if (!isManager && (statusLow === 'отклонено' || ev.date === todayIso || ev.end_date === todayIso)) return true;
+    if (statusLow === 'отклонено' || ev.date === todayIso || ev.end_date === todayIso) return true;
     return isEventOverdue(ev);
   });
 
@@ -896,10 +922,7 @@ function renderReportsTab() {
   const isManager = isManagerRole(state.activeRole);
   const filtered = getFilteredEvents();
   const relevant = isManager
-    ? filtered.filter((ev) => {
-        const s = String(ev.status || '').trim().toLowerCase();
-        return s === 'на проверке' || isEventDone(ev.status) || (Array.isArray(ev.file_ids) && ev.file_ids.length > 0);
-      })
+    ? filtered.filter((ev) => isEventDone(ev.status) || (Array.isArray(ev.file_ids) && ev.file_ids.length > 0))
     : filtered;
 
   container.innerHTML = `
@@ -1421,6 +1444,11 @@ function openEventDetailsModal(eventId) {
 
   const downloadAllBtn = document.getElementById('detailDownloadAllBtn');
   if (downloadAllBtn) downloadAllBtn.classList.toggle('hidden', fileIds.length === 0);
+
+  const deleteReportBtn = document.getElementById('detailDeleteReportBtn');
+  if (deleteReportBtn) {
+    deleteReportBtn.classList.toggle('hidden', state.activeRole !== 'admin' || !hasReport);
+  }
 
   document.getElementById('eventDetailsModal').classList.remove('hidden');
   renderIcons();

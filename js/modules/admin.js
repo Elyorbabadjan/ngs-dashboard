@@ -18,6 +18,7 @@ import {
   escapeHtml,
   formatDateRu,
   getRoleLabel,
+  getUserStatusLabel,
   getStatusBadgeInfo,
   isEventOverdue,
   renderIcons,
@@ -313,7 +314,17 @@ export function renderAdminPanels(events, users, classes = [], activeRole = 'adm
     renderAdminUsersTab();
   }
   populateModalUserSelects();
+  populateDepartmentsDatalist();
   renderIcons();
+}
+
+function populateDepartmentsDatalist() {
+  const dl = document.getElementById('departmentsDatalist');
+  if (!dl) return;
+  const baseDepts = ['Администрация', 'Филология', 'Математика', 'Начальные классы', 'Естественные науки', 'Иностранные языки'];
+  const userDepts = adminState.users.map((u) => String(u.department || '').trim()).filter(Boolean);
+  const all = Array.from(new Set(baseDepts.concat(userDepts))).sort();
+  dl.innerHTML = all.map((d) => `<option value="${escapeHtml(d)}"></option>`).join('');
 }
 
 function getResponsibleOptionsHtml(selectedId = '', emptyLabel = 'Выберите ответственного...') {
@@ -443,9 +454,11 @@ function renderAdminPlansTab() {
                         <i data-lucide="pencil"></i>
                         <span>Изменить</span>
                       </button>
-                      <button type="button" class="btn btn-ghost btn-sm" data-action="delete-event" data-event-id="${escapeHtml(ev.event_id)}">
-                        <i data-lucide="trash-2"></i>
-                      </button>
+                      ${isAdmin ? `
+                        <button type="button" class="btn btn-ghost btn-sm" data-action="delete-event" data-event-id="${escapeHtml(ev.event_id)}">
+                          <i data-lucide="trash-2"></i>
+                        </button>
+                      ` : ''}
                     </div>
                   </td>
                 </tr>
@@ -717,7 +730,7 @@ function renderUsersSubTabHtml() {
           </div>
           <div class="form-group">
             <label for="usrDepartment">Кафедра</label>
-            <input id="usrDepartment" name="department" type="text" class="input" placeholder="Филология" required />
+            <input id="usrDepartment" name="department" type="text" list="departmentsDatalist" class="input" placeholder="Филология или Администрация" required />
           </div>
           <div class="form-group">
             <label for="usrStage">Звено</label>
@@ -731,9 +744,8 @@ function renderUsersSubTabHtml() {
             <label for="usrRole">Роль</label>
             <select id="usrRole" name="role" class="select" required>
               <option value="teacher">Учитель</option>
-              <option value="org_admin">Замдиректора по орг. части</option>
+              <option value="org_admin">Зам. директора по организационной работе</option>
               <option value="director">Директор</option>
-              <option value="admin">Админ</option>
             </select>
           </div>
           <div class="form-group">
@@ -812,7 +824,6 @@ function renderUsersListOnly() {
             <tr>
               <td class="td-primary">
                 <div class="cell-title">${escapeHtml(u.full_name)}</div>
-                <div class="cell-sub">${escapeHtml(u.user_id)}</div>
               </td>
               <td data-label="Логин">${escapeHtml(u.login || '—')}</td>
               <td data-label="Кафедра / Звено">
@@ -824,7 +835,7 @@ function renderUsersListOnly() {
               </td>
               <td data-label="Статус">
                 <span class="badge ${isActive ? 'badge-done' : 'badge-danger'}">
-                  ${isActive ? 'Active' : 'Blocked'}
+                  ${escapeHtml(getUserStatusLabel(u.status))}
                 </span>
               </td>
               <td data-label="Действия">
@@ -1568,14 +1579,24 @@ function openEditUserModal(userId) {
   const user = adminState.users.find((u) => u.user_id === userId);
   if (!user) return;
 
+  const isTargetAdmin = Array.isArray(user.roles) && user.roles.includes('admin');
   document.getElementById('editUserId').value = user.user_id;
-  document.getElementById('editUserIdLabel').textContent = `${user.user_id} • ${user.login || ''}`;
+  document.getElementById('editUserIdLabel').textContent = `Логин: ${user.login || '—'}`;
   document.getElementById('editUserFullName').value = user.full_name || '';
   document.getElementById('editUserDepartment').value = user.department || '';
   document.getElementById('editUserStage').value = user.stage || 'Младшая школа';
-  document.getElementById('editUserRole').value = (user.roles && user.roles[0]) || 'teacher';
   document.getElementById('editUserStatus').value = user.status === 'Blocked' ? 'Blocked' : 'Active';
   document.getElementById('editUserNewPin').value = '';
+
+  const roleGroup = document.getElementById('editUserRoleGroup');
+  const roleSelect = document.getElementById('editUserRole');
+  if (roleGroup && roleSelect) {
+    roleGroup.classList.toggle('hidden', isTargetAdmin);
+    roleSelect.disabled = isTargetAdmin;
+    if (!isTargetAdmin) {
+      roleSelect.value = (user.roles && user.roles[0]) || 'teacher';
+    }
+  }
 
   openModal('editUserModal');
   renderIcons();
@@ -1588,9 +1609,12 @@ async function handleEditUserSubmit(form) {
     fullName: fd.get('fullName'),
     department: fd.get('department'),
     stage: fd.get('stage'),
-    role: fd.get('role'),
     status: fd.get('status')
   };
+  const roleVal = fd.get('role');
+  if (roleVal) {
+    payload.role = roleVal;
+  }
   const newPin = String(fd.get('newPin') || '').trim();
   if (newPin) payload.newPin = newPin;
 

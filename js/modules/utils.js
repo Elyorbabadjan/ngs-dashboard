@@ -127,8 +127,8 @@ export function getStatusBadgeInfo(status, overdue = false) {
   if (low === 'в работе') {
     return { cls: 'badge-progress', label: 'В работе' };
   }
-  if (low === 'на проверке' || low === 'перенесено') {
-    return { cls: 'badge-warning', label: raw };
+  if (low === 'перенесено') {
+    return { cls: 'badge-warning', label: 'Перенесено' };
   }
   if (low === 'отклонено' || low === 'rejected') {
     return { cls: 'badge-danger', label: 'Отклонено' };
@@ -136,8 +136,8 @@ export function getStatusBadgeInfo(status, overdue = false) {
   if (overdue) {
     return { cls: 'badge-danger', label: 'Просрочено' };
   }
-  if (low === 'pending' || low === 'в плане') {
-    return { cls: 'badge-neutral', label: 'В плане' };
+  if (low === 'pending' || low === 'в плане' || low === 'запланировано') {
+    return { cls: 'badge-neutral', label: 'Запланировано' };
   }
   return { cls: 'badge-neutral', label: raw };
 }
@@ -242,7 +242,7 @@ export function getRoleLabel(role) {
   const map = {
     admin: 'Админ',
     director: 'Директор',
-    org_admin: 'Замдиректора (орг.)',
+    org_admin: 'Зам. директора по организационной работе',
     teacher: 'Учитель',
     monitor: 'Мониторинг',
     monitoring: 'Мониторинг',
@@ -250,6 +250,41 @@ export function getRoleLabel(role) {
     accountant: 'Бухгалтер'
   };
   return map[String(role || '').toLowerCase()] || String(role || 'Пользователь');
+}
+
+export function getRoleBadgeMeta(role) {
+  const key = String(role || '').trim().toLowerCase();
+  const map = {
+    admin: { label: 'Админ', icon: 'shield-check', cls: 'role-badge-admin' },
+    director: { label: 'Директор', icon: 'award', cls: 'role-badge-director' },
+    org_admin: { label: 'Зам. директора по организационной работе', icon: 'briefcase', cls: 'role-badge-org' },
+    teacher: { label: 'Учитель', icon: 'graduation-cap', cls: 'role-badge-teacher' }
+  };
+  return map[key] || { label: getRoleLabel(key), icon: 'user', cls: 'role-badge-admin' };
+}
+
+export function getUserStatusLabel(status) {
+  const low = String(status || '').trim().toLowerCase();
+  if (low === 'active') return 'Активен';
+  if (low === 'blocked') return 'Заблокирован';
+  if (low === 'archived') return 'Архив';
+  return String(status || '—');
+}
+
+/**
+ * Разбивает ФИО по первому пробелу на { lastName, firstMiddle }.
+ * @param {string} fullName
+ * @returns {{lastName: string, firstMiddle: string}}
+ */
+export function splitFullName(fullName) {
+  const clean = String(fullName || '').trim().replace(/\s+/g, ' ');
+  if (!clean) return { lastName: 'Пользователь', firstMiddle: '' };
+  const idx = clean.indexOf(' ');
+  if (idx === -1) return { lastName: clean, firstMiddle: '' };
+  return {
+    lastName: clean.slice(0, idx),
+    firstMiddle: clean.slice(idx + 1).trim()
+  };
 }
 
 /**

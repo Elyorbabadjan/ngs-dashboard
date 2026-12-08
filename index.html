@@ -120,13 +120,16 @@
           </div>
         </div>
       </button>
-      <div class="mobile-header-actions">
-        <button id="mobileRefreshBtn" type="button" class="btn btn-secondary btn-icon" data-action="refresh-data" aria-label="Обновить данные">
-          <i data-lucide="refresh-cw"></i>
-        </button>
-        <button id="mobileLogoutBtn" type="button" class="btn btn-ghost btn-icon" data-action="logout-user" aria-label="Выйти">
-          <i data-lucide="log-out"></i>
-        </button>
+      <div class="mobile-header-right">
+        <div id="mobileUserProfile" class="mobile-user-profile"></div>
+        <div class="mobile-header-actions">
+          <button id="mobileRefreshBtn" type="button" class="btn btn-secondary btn-icon" data-action="refresh-data" aria-label="Обновить данные">
+            <i data-lucide="refresh-cw"></i>
+          </button>
+          <button id="mobileLogoutBtn" type="button" class="btn btn-ghost btn-icon" data-action="logout-user" aria-label="Выйти">
+            <i data-lucide="log-out"></i>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -187,9 +190,10 @@
       <div class="sidebar-footer">
         <div class="sidebar-user">
           <div class="sidebar-user-meta">
-            <div id="headerUserName" class="sidebar-user-name"></div>
+            <div id="sidebarUserLastName" class="profile-lastname"></div>
+            <div id="sidebarUserFirstMiddle" class="profile-firstmiddle"></div>
             <div class="sidebar-user-role-row">
-              <span id="headerRoleBadge" class="badge badge-neutral"></span>
+              <span id="sidebarRoleBadge" class="role-badge"></span>
               <select id="roleSwitcher" class="select select-xs hidden"></select>
             </div>
           </div>
@@ -358,10 +362,9 @@
         <div class="form-group">
           <label for="editEventStatus">Статус</label>
           <select id="editEventStatus" name="status" class="select">
-            <option value="Pending">В плане (Pending)</option>
+            <option value="Pending">Запланировано</option>
             <option value="В работе">В работе</option>
-            <option value="На проверке">На проверке</option>
-            <option value="Выполнено">Выполнено</option>
+            <option value="completed">Выполнено</option>
             <option value="Перенесено">Перенесено</option>
             <option value="Отклонено">Отклонено</option>
           </select>
@@ -424,6 +427,10 @@
 
       <div class="form-actions">
         <button type="button" class="btn btn-secondary" data-close-modal="eventDetailsModal">Закрыть</button>
+        <button id="detailDeleteReportBtn" type="button" class="btn btn-danger hidden">
+          <i data-lucide="trash-2"></i>
+          <span>Удалить фотоотчёт</span>
+        </button>
         <button id="detailDownloadAllBtn" type="button" class="btn btn-secondary hidden">
           <i data-lucide="download"></i>
           <span>Скачать все фото</span>
@@ -580,7 +587,7 @@
         <div class="form-grid">
           <div class="form-group">
             <label for="editUserDepartment">Кафедра</label>
-            <input id="editUserDepartment" name="department" type="text" class="input" required />
+            <input id="editUserDepartment" name="department" type="text" list="departmentsDatalist" class="input" required />
           </div>
           <div class="form-group">
             <label for="editUserStage">Звено</label>
@@ -590,20 +597,19 @@
               <option value="Оба звена">Оба звена</option>
             </select>
           </div>
-          <div class="form-group">
+          <div class="form-group" id="editUserRoleGroup">
             <label for="editUserRole">Роль</label>
             <select id="editUserRole" name="role" class="select" required>
               <option value="teacher">Учитель</option>
-              <option value="org_admin">Замдиректора по орг. части</option>
+              <option value="org_admin">Зам. директора по организационной работе</option>
               <option value="director">Директор</option>
-              <option value="admin">Админ</option>
             </select>
           </div>
           <div class="form-group">
             <label for="editUserStatus">Статус</label>
             <select id="editUserStatus" name="status" class="select" required>
-              <option value="Active">Active (Активен)</option>
-              <option value="Blocked">Blocked (Заблокирован)</option>
+              <option value="Active">Активен</option>
+              <option value="Blocked">Заблокирован</option>
             </select>
           </div>
         </div>
@@ -749,6 +755,7 @@
     </div>
   </div>
 
+  <datalist id="departmentsDatalist"></datalist>
   <script type="module" src="js/app.js"></script>
 </body>
 </html>

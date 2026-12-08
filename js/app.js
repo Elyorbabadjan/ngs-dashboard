@@ -33,6 +33,8 @@ import {
 import {
   escapeHtml,
   getRoleLabel,
+  getRoleBadgeMeta,
+  splitFullName,
   isEventDone,
   isEventOverdue,
   renderIcons,
@@ -270,34 +272,51 @@ function renderHeader() {
   const user = appState.user;
   if (!user) return;
 
-  const nameEl = document.getElementById('headerUserName');
-  const badgeEl = document.getElementById('headerRoleBadge');
+  const { lastName, firstMiddle } = splitFullName(user.full_name);
+  const lastEl = document.getElementById('sidebarUserLastName');
+  const firstEl = document.getElementById('sidebarUserFirstMiddle');
+  if (lastEl) lastEl.textContent = lastName;
+  if (firstEl) firstEl.textContent = firstMiddle;
+
+  const badgeEl = document.getElementById('sidebarRoleBadge');
   const switcherEl = document.getElementById('roleSwitcher');
-
-  if (nameEl) nameEl.textContent = user.full_name;
-
   const roles = Array.isArray(user.roles) ? user.roles : [];
+
+  updateRoleBadgeEl(badgeEl, appState.activeRole);
+
   if (roles.length > 1 && switcherEl) {
     switcherEl.innerHTML = roles
-      .map((r) => `<option value="${r}" ${r === appState.activeRole ? 'selected' : ''}>${getRoleLabel(r)}</option>`)
+      .map((r) => `<option value="${r}" ${r === appState.activeRole ? 'selected' : ''}>${escapeHtml(getRoleLabel(r))}</option>`)
       .join('');
     switcherEl.classList.remove('hidden');
-    if (badgeEl) badgeEl.classList.add('hidden');
-  } else {
-    if (switcherEl) switcherEl.classList.add('hidden');
-    if (badgeEl) {
-      badgeEl.textContent = getRoleLabel(appState.activeRole);
-      badgeEl.classList.remove('hidden');
-    }
+  } else if (switcherEl) {
+    switcherEl.classList.add('hidden');
   }
+
+  const mobileProfile = document.getElementById('mobileUserProfile');
+  if (mobileProfile) {
+    const meta = getRoleBadgeMeta(appState.activeRole);
+    mobileProfile.innerHTML = `
+      <div class="profile-lastname">${escapeHtml(lastName)}</div>
+      ${firstMiddle ? `<div class="profile-firstmiddle">${escapeHtml(firstMiddle)}</div>` : ''}
+      <span class="role-badge ${meta.cls}">
+        <i data-lucide="${meta.icon}"></i>
+        <span>${escapeHtml(meta.label)}</span>
+      </span>
+    `;
+  }
+}
+
+function updateRoleBadgeEl(el, role) {
+  if (!el) return;
+  const meta = getRoleBadgeMeta(role);
+  el.className = `role-badge ${meta.cls}`;
+  el.innerHTML = `<i data-lucide="${meta.icon}"></i><span>${escapeHtml(meta.label)}</span>`;
 }
 
 function renderNavigationAndTabs() {
   const isAdmin = appState.activeRole === 'admin';
-  const badgeEl = document.getElementById('headerRoleBadge');
-  if (badgeEl && !badgeEl.classList.contains('hidden')) {
-    badgeEl.textContent = getRoleLabel(appState.activeRole);
-  }
+  updateRoleBadgeEl(document.getElementById('sidebarRoleBadge'), appState.activeRole);
 
   document.querySelectorAll('[data-admin-only="true"]').forEach((el) => {
     el.classList.toggle('hidden', !isAdmin);
@@ -342,15 +361,9 @@ function renderWorkspaceViews() {
 }
 
 function updateReportsCounter() {
-  const reviewCount = appState.events.filter(
-    (ev) => String(ev.status || '').trim().toLowerCase() === 'на проверке'
-  ).length;
-
   ['navReportsBadge', 'bottomReportsBadge'].forEach((id) => {
     const el = document.getElementById(id);
-    if (!el) return;
-    el.textContent = String(reviewCount);
-    el.classList.toggle('hidden', reviewCount === 0);
+    if (el) el.classList.add('hidden');
   });
 }
 
@@ -370,10 +383,7 @@ function renderSidebarDepartments() {
     deptStats[dept].total += 1;
     if (isEventDone(ev.status)) {
       deptStats[dept].done += 1;
-    } else if (
-      String(ev.status || '').trim().toLowerCase() === 'на проверке' ||
-      isEventOverdue(ev)
-    ) {
+    } else if (isEventOverdue(ev)) {
       deptStats[dept].urgent += 1;
     }
   });
