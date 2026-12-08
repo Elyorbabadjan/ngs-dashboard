@@ -65,8 +65,8 @@ export function initAdminModule(refreshCallback) {
   if (bound) return;
   bound = true;
 
-  // Вкладка «Управление планом»
-  const plansTab = document.getElementById('tabAdminPlans');
+  // Вкладка «План таблицей» (для admin включает управление планом)
+  const plansTab = document.getElementById('tabTable');
   if (plansTab) {
     plansTab.addEventListener('submit', async (e) => {
       if (e.target.id === 'singleEventForm') {
@@ -194,7 +194,7 @@ function populateModalUserSelects() {
  * Вкладка «Управление планом».
  */
 function renderAdminPlansTab() {
-  const container = document.getElementById('tabAdminPlans');
+  const container = document.getElementById('tabTable');
   if (!container) return;
 
   const usersMap = {};
@@ -398,7 +398,7 @@ function renderAdminUsersTab() {
                   <td data-label="Логин">${escapeHtml(u.login)}</td>
                   <td data-label="Кафедра">${escapeHtml(u.department || '—')}</td>
                   <td data-label="Роль">
-                    <span class="badge badge-navy">${escapeHtml(roleText)}</span>
+                    <span class="badge badge-neutral">${escapeHtml(roleText)}</span>
                   </td>
                   <td data-label="Статус">
                     <span class="badge ${isActive ? 'badge-done' : 'badge-danger'}">

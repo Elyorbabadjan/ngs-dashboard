@@ -1,7 +1,7 @@
 /**
- * Главная точка входа клиентского приложения NGS Dashboard.
- * Использует единый запрос getBootstrapData и паттерн Stale-While-Revalidate (SWR):
- * мгновенная отрисовка из sessionStorage (0 мс) + фоновое обновление только при изменениях.
+ * Главная точка входа клиентского приложения NGS Dashboard (App Shell).
+ * Управляет экраном входа, левым сайдбаром, мобильной нижней панелью,
+ * единым запросом getBootstrapData и паттерном Stale-While-Revalidate (SWR).
  */
 
 import { apiRequest, setUnauthorizedHandler } from './modules/api.js';
@@ -18,7 +18,9 @@ import {
   initDashboardModule,
   renderDashboard,
   getCachedEvents,
-  saveCachedEvents
+  saveCachedEvents,
+  applyExternalFilters,
+  getActiveDepartmentFilter
 } from './modules/dashboard.js';
 import {
   initAdminModule,
@@ -26,14 +28,21 @@ import {
   getCachedUsers,
   saveCachedUsers
 } from './modules/admin.js';
-import { getRoleLabel, renderIcons, showToast } from './modules/utils.js';
+import {
+  escapeHtml,
+  getRoleLabel,
+  isEventDone,
+  isEventOverdue,
+  renderIcons,
+  showToast
+} from './modules/utils.js';
 
 const PWA_DISMISS_KEY = 'ngs_pwa_banner_dismissed';
 
 const appState = {
   user: null,
   activeRole: 'teacher',
-  activeTab: 'overview',
+  activeNav: 'overview', // 'overview' | 'table' | 'reports' | 'adminUsers'
   events: [],
   users: [],
   hasRenderedData: false
@@ -57,8 +66,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 /**
  * Стартовая загрузка (Stale-While-Revalidate):
- * 1) Если есть токен и профиль в sessionStorage — мгновенно рисуем интерфейс из кэша.
- * 2) В фоне проверяем токен и запрашиваем свежие данные через getBootstrapData.
+ * мгновенная отрисовка из sessionStorage + фоновое обновление через getBootstrapData.
  */
 async function bootstrapAuth() {
   const token = getSessionToken();
@@ -70,18 +78,43 @@ async function bootstrapAuth() {
     return;
   }
 
-  // Мгновенный рендер из кэша (0 мс)
   await enterApplication(storedUser, true);
   renderIcons();
 }
 
 /**
- * Привязывает обработчики формы входа, шапки и навигации по вкладкам.
+ * Привязывает глобальные обработчики событий (без inline onclick).
  */
 function bindGlobalEvents() {
-  document.addEventListener('click', (e) => {
+  document.addEventListener('click', async (e) => {
     if (e.target.closest('[data-action="reload-app"]')) {
       window.location.reload();
+      return;
+    }
+
+    if (e.target.closest('[data-action="refresh-data"]')) {
+      await refreshWorkspaceData(true);
+      return;
+    }
+
+    if (e.target.closest('[data-action="logout-user"]')) {
+      await logout('Вы вышли из системы.');
+      return;
+    }
+
+    const navBtn = e.target.closest('[data-nav]');
+    if (navBtn) {
+      appState.activeNav = navBtn.getAttribute('data-nav');
+      renderNavigationAndTabs();
+      renderWorkspaceViews();
+      return;
+    }
+
+    const deptBtn = e.target.closest('[data-dept-filter]');
+    if (deptBtn) {
+      const dept = deptBtn.getAttribute('data-dept-filter');
+      applyExternalFilters({ department: dept });
+      renderSidebarDepartments();
     }
   });
 
@@ -90,15 +123,10 @@ function bindGlobalEvents() {
     loginForm.addEventListener('submit', handleLoginSubmit);
   }
 
-  const refreshBtn = document.getElementById('refreshBtn');
-  if (refreshBtn) {
-    refreshBtn.addEventListener('click', () => refreshWorkspaceData(true));
-  }
-
-  const logoutBtn = document.getElementById('logoutBtn');
-  if (logoutBtn) {
-    logoutBtn.addEventListener('click', async () => {
-      await logout('Вы вышли из системы.');
+  const sidebarSearch = document.getElementById('sidebarSearchInput');
+  if (sidebarSearch) {
+    sidebarSearch.addEventListener('input', (e) => {
+      applyExternalFilters({ search: e.target.value });
     });
   }
 
@@ -106,19 +134,9 @@ function bindGlobalEvents() {
   if (roleSwitch) {
     roleSwitch.addEventListener('change', (e) => {
       appState.activeRole = e.target.value;
-      appState.activeTab = 'overview';
+      appState.activeNav = 'overview';
       renderNavigationAndTabs();
       renderWorkspaceViews();
-    });
-  }
-
-  const navTabs = document.getElementById('navTabs');
-  if (navTabs) {
-    navTabs.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-tab]');
-      if (!btn) return;
-      appState.activeTab = btn.getAttribute('data-tab');
-      renderNavigationAndTabs();
     });
   }
 }
@@ -163,8 +181,7 @@ async function handleLoginSubmit(e) {
 }
 
 /**
- * Переход в рабочее пространство.
- * При наличии кэша в sessionStorage мгновенно отрисовывает данные и обновляет их в фоне.
+ * Переход в рабочее пространство (App Shell).
  * @param {Object} user
  * @param {boolean} isBootstrap
  */
@@ -172,7 +189,7 @@ async function enterApplication(user, isBootstrap) {
   appState.user = user;
   const roles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : ['teacher'];
   appState.activeRole = roles[0];
-  appState.activeTab = 'overview';
+  appState.activeNav = 'overview';
 
   document.getElementById('loginScreen').classList.add('hidden');
   document.getElementById('appShell').classList.remove('hidden');
@@ -229,7 +246,7 @@ function showLoginScreen(message) {
 }
 
 /**
- * Заполняет шапку: ФИО, бейдж роли (и переключатель при совмещении ролей).
+ * Заполняет профиль пользователя и переключатель ролей в нижней части сайдбара.
  */
 function renderHeader() {
   const user = appState.user;
@@ -258,7 +275,7 @@ function renderHeader() {
 }
 
 /**
- * Управляет доступными вкладками в зависимости от активной роли.
+ * Синхронизирует активные вкладки в сайдбаре, Bottom Bar и основной области.
  */
 function renderNavigationAndTabs() {
   const isAdmin = appState.activeRole === 'admin';
@@ -271,29 +288,30 @@ function renderNavigationAndTabs() {
     el.classList.toggle('hidden', !isAdmin);
   });
 
-  if (!isAdmin && appState.activeTab !== 'overview') {
-    appState.activeTab = 'overview';
+  if (!isAdmin && appState.activeNav === 'adminUsers') {
+    appState.activeNav = 'overview';
   }
 
-  document.querySelectorAll('#navTabs .nav-tab').forEach((tabBtn) => {
-    tabBtn.classList.toggle('active', tabBtn.getAttribute('data-tab') === appState.activeTab);
+  document.querySelectorAll('[data-nav]').forEach((btn) => {
+    btn.classList.toggle('active', btn.getAttribute('data-nav') === appState.activeNav);
   });
 
   const sections = {
     overview: document.getElementById('tabOverview'),
-    adminPlans: document.getElementById('tabAdminPlans'),
+    table: document.getElementById('tabTable'),
+    reports: document.getElementById('tabReports'),
     adminUsers: document.getElementById('tabAdminUsers')
   };
 
   Object.keys(sections).forEach((key) => {
     if (sections[key]) {
-      sections[key].classList.toggle('hidden', key !== appState.activeTab);
+      sections[key].classList.toggle('hidden', key !== appState.activeNav);
     }
   });
 }
 
 /**
- * Отрисовывает активные модули из текущего appState.
+ * Отрисовывает активные модули, счётчик фотоотчётов и список кафедр в сайдбаре.
  */
 function renderWorkspaceViews() {
   const usersMap = {};
@@ -301,17 +319,89 @@ function renderWorkspaceViews() {
     usersMap[u.user_id] = u;
   });
 
-  renderDashboard(appState.events, appState.activeRole, usersMap);
+  updateReportsCounter();
+  renderSidebarDepartments();
+
+  renderDashboard(appState.events, appState.activeRole, usersMap, appState.user, appState.activeNav);
   if (appState.activeRole === 'admin') {
     renderAdminPanels(appState.events, appState.users);
   }
+  renderIcons();
+}
+
+/**
+ * Обновляет счётчик непроверенных фотоотчётов в сайдбаре и Bottom Bar.
+ */
+function updateReportsCounter() {
+  const reviewCount = appState.events.filter(
+    (ev) => String(ev.status || '').trim().toLowerCase() === 'на проверке'
+  ).length;
+
+  ['navReportsBadge', 'bottomReportsBadge'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = String(reviewCount);
+    el.classList.toggle('hidden', reviewCount === 0);
+  });
+}
+
+/**
+ * Рендерит секцию «КАФЕДРЫ И НАПРАВЛЕНИЯ» с цветными точками статусов.
+ */
+function renderSidebarDepartments() {
+  const container = document.getElementById('sidebarDepartments');
+  if (!container) return;
+
+  const activeDept = getActiveDepartmentFilter();
+  const deptStats = {};
+
+  appState.events.forEach((ev) => {
+    const dept = String(ev.department || '').trim();
+    if (!dept) return;
+    if (!deptStats[dept]) {
+      deptStats[dept] = { total: 0, done: 0, urgent: 0 };
+    }
+    deptStats[dept].total += 1;
+    if (isEventDone(ev.status)) {
+      deptStats[dept].done += 1;
+    } else if (
+      String(ev.status || '').trim().toLowerCase() === 'на проверке' ||
+      isEventOverdue(ev)
+    ) {
+      deptStats[dept].urgent += 1;
+    }
+  });
+
+  const deptNames = Object.keys(deptStats).sort();
+
+  const allBtnHtml = `
+    <button type="button" class="sidebar-item ${activeDept === '' ? 'active' : ''}" data-dept-filter="">
+      <span class="dept-dot" style="background: #111827;"></span>
+      <span>Все направления</span>
+    </button>
+  `;
+
+  const deptBtnsHtml = deptNames.map((dept) => {
+    const st = deptStats[dept];
+    let dotColor = '#9CA3AF';
+    if (st.urgent > 0) dotColor = '#F97316';
+    else if (st.done === st.total && st.total > 0) dotColor = '#15803D';
+    else if (st.done > 0) dotColor = '#2563EB';
+
+    return `
+      <button type="button" class="sidebar-item ${activeDept === dept ? 'active' : ''}" data-dept-filter="${escapeHtml(dept)}">
+        <span class="dept-dot" style="background: ${dotColor};"></span>
+        <span>${escapeHtml(dept)}</span>
+      </button>
+    `;
+  }).join('');
+
+  container.innerHTML = allBtnHtml + deptBtnsHtml;
 }
 
 /**
  * Загружает данные одним запросом getBootstrapData, обновляет кэш sessionStorage
- * и перерисовывает интерфейс только при наличии реальных изменений.
- * @param {boolean} [notify=false]
- * @param {boolean} [silent=false]
+ * и перерисовывает интерфейс только при наличии изменений.
  */
 async function refreshWorkspaceData(notify = false, silent = false) {
   if (!appState.user) return;

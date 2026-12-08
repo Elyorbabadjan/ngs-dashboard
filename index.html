@@ -7,17 +7,17 @@
 
   <!-- PWA и мобильная готовность -->
   <link rel="manifest" href="manifest.json" />
-  <meta name="theme-color" content="#0F2544" />
+  <meta name="theme-color" content="#111827" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="NGS Portal" />
-  <link rel="apple-touch-icon" href="assets/icon.svg" />
-  <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
+  <link rel="apple-touch-icon" href="assets/icon-square.svg" />
+  <link rel="icon" type="image/svg+xml" href="assets/icon-square.svg" />
 
   <!-- Шрифт Inter и стили -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/style.css" />
 
   <!-- Векторные иконки Lucide -->
@@ -32,15 +32,14 @@
   <!-- Контейнер всплывающих уведомлений -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <!-- ===== ЭКРАН ВХОДА ===== -->
+  <!-- ===== ЭКРАН ВХОДА (AUTH) ===== -->
   <section id="loginScreen" class="login-screen">
     <div class="login-card">
       <div class="login-brand">
         <button type="button" class="brand-refresh-btn" data-action="reload-app" title="Обновить приложение" aria-label="Обновить приложение">
-          <img src="assets/logo.png" alt="NGS" class="login-logo" />
+          <img src="assets/icon.svg" alt="NGS" class="login-logo" />
         </button>
-        <h1>NEW GENERATION SCHOOL</h1>
-        <p>Платформа мониторинга и планов</p>
+        <p class="login-subtitle">NEW GENERATION SCHOOL • Платформа мониторинга</p>
       </div>
 
       <div id="loginError" class="form-error hidden" role="alert">
@@ -50,7 +49,7 @@
 
       <form id="loginForm" autocomplete="off">
         <div class="form-group">
-          <label for="loginInput">Логин</label>
+          <label for="loginInput">Логин сотрудника</label>
           <div class="input-icon-wrap">
             <i data-lucide="user"></i>
             <input id="loginInput" name="login" type="text" class="input" placeholder="Введите логин" required autocomplete="username" />
@@ -91,60 +90,115 @@
     </div>
   </section>
 
-  <!-- ===== РАБОЧЕЕ ПРОСТРАНСТВО ===== -->
-  <div id="appShell" class="hidden">
-    <header class="app-header">
-      <div class="header-inner">
-        <button type="button" id="brandRefreshBtn" class="brand-block brand-refresh-btn" data-action="reload-app" title="Обновить приложение" aria-label="Обновить приложение">
-          <img src="assets/logo.png" alt="NGS" class="brand-logo" />
-          <div>
-            <div class="brand-title">NEW GENERATION SCHOOL</div>
-            <div class="brand-subtitle">г. Фергана • 2026–2027</div>
-          </div>
+  <!-- ===== РАБОЧЕЕ ПРОСТРАНСТВО (APP SHELL) ===== -->
+  <div id="appShell" class="app-shell hidden">
+    <!-- Мобильная верхняя шапка (< 900px) -->
+    <header class="mobile-header">
+      <button type="button" class="brand-refresh-btn mobile-brand-btn" data-action="reload-app" title="Обновить приложение" aria-label="Обновить приложение">
+        <img src="assets/icon.svg" alt="NGS" class="mobile-brand-logo" />
+      </button>
+      <div class="mobile-header-actions">
+        <button id="mobileRefreshBtn" type="button" class="btn btn-secondary btn-sm" data-action="refresh-data" aria-label="Обновить данные">
+          <i data-lucide="refresh-cw"></i>
         </button>
-
-        <div class="header-actions">
-          <div class="user-chip">
-            <span id="headerUserName" class="user-name"></span>
-            <span id="headerRoleBadge" class="badge badge-navy"></span>
-            <select id="roleSwitcher" class="select hidden" style="padding: 2px 8px; font-size: 0.78rem; width: auto;"></select>
-          </div>
-
-          <button id="refreshBtn" type="button" class="btn btn-secondary btn-sm">
-            <i data-lucide="refresh-cw"></i>
-            <span>Обновить</span>
-          </button>
-
-          <button id="logoutBtn" type="button" class="btn btn-ghost btn-sm">
-            <i data-lucide="log-out"></i>
-            <span>Выйти</span>
-          </button>
-        </div>
+        <button id="mobileLogoutBtn" type="button" class="btn btn-ghost btn-sm" data-action="logout-user" aria-label="Выйти">
+          <i data-lucide="log-out"></i>
+        </button>
       </div>
     </header>
 
-    <nav class="nav-bar">
-      <div id="navTabs" class="nav-inner">
-        <button type="button" class="nav-tab active" data-tab="overview">
-          <i data-lucide="layout-dashboard"></i>
-          <span>Обзор и планы</span>
+    <!-- Левый фиксированный сайдбар (>= 900px) -->
+    <aside class="app-sidebar" aria-label="Боковая навигация">
+      <div class="sidebar-top">
+        <button type="button" id="brandRefreshBtn" class="brand-block brand-refresh-btn" data-action="reload-app" title="Обновить приложение" aria-label="Обновить приложение">
+          <img src="assets/icon.svg" alt="NGS" class="sidebar-logo" />
+          <span class="sidebar-brand-caption">New Generation School</span>
         </button>
-        <button type="button" class="nav-tab hidden" data-tab="adminPlans" data-admin-only="true">
-          <i data-lucide="clipboard-list"></i>
-          <span>Управление планом</span>
-        </button>
-        <button type="button" class="nav-tab hidden" data-tab="adminUsers" data-admin-only="true">
-          <i data-lucide="users"></i>
-          <span>Сотрудники и доступ</span>
-        </button>
-      </div>
-    </nav>
 
-    <main class="main-content">
-      <section id="tabOverview"></section>
-      <section id="tabAdminPlans" class="hidden"></section>
-      <section id="tabAdminUsers" class="hidden"></section>
+        <div class="sidebar-search">
+          <div class="input-icon-wrap">
+            <i data-lucide="search"></i>
+            <input id="sidebarSearchInput" type="search" class="input input-sm" placeholder="Быстрый поиск..." />
+          </div>
+        </div>
+      </div>
+
+      <div class="sidebar-scroll">
+        <div class="sidebar-section">
+          <div class="sidebar-label">НАВИГАЦИЯ</div>
+          <nav id="sidebarNav" class="sidebar-nav">
+            <button type="button" class="sidebar-item active" data-nav="overview">
+              <i data-lucide="calendar-days"></i>
+              <span>Обзор и календарь</span>
+            </button>
+            <button type="button" class="sidebar-item" data-nav="table">
+              <i data-lucide="table-2"></i>
+              <span>План таблицей</span>
+            </button>
+            <button type="button" class="sidebar-item" data-nav="reports">
+              <i data-lucide="images"></i>
+              <span>Фотоотчёты</span>
+              <span id="navReportsBadge" class="sidebar-count hidden">0</span>
+            </button>
+            <button type="button" class="sidebar-item hidden" data-nav="adminUsers" data-admin-only="true">
+              <i data-lucide="users"></i>
+              <span>Сотрудники и доступы</span>
+            </button>
+          </nav>
+        </div>
+
+        <div class="sidebar-section">
+          <div class="sidebar-label">КАФЕДРЫ И НАПРАВЛЕНИЯ</div>
+          <div id="sidebarDepartments" class="sidebar-departments"></div>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="sidebar-user">
+          <div class="sidebar-user-meta">
+            <div id="headerUserName" class="sidebar-user-name"></div>
+            <div class="sidebar-user-role-row">
+              <span id="headerRoleBadge" class="badge badge-neutral"></span>
+              <select id="roleSwitcher" class="select select-xs hidden"></select>
+            </div>
+          </div>
+          <button id="logoutBtn" type="button" class="btn btn-ghost btn-sm" data-action="logout-user" title="Выйти">
+            <i data-lucide="log-out"></i>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Правая основная область контента -->
+    <main class="app-main">
+      <div class="main-container">
+        <section id="tabOverview"></section>
+        <section id="tabTable" class="hidden"></section>
+        <section id="tabReports" class="hidden"></section>
+        <section id="tabAdminUsers" class="hidden"></section>
+      </div>
     </main>
+
+    <!-- Фиксированная нижняя панель навигации (< 900px) -->
+    <nav id="bottomNav" class="bottom-nav" aria-label="Нижняя навигация">
+      <button type="button" class="bottom-nav-item active" data-nav="overview">
+        <i data-lucide="calendar-days"></i>
+        <span>Календарь</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-nav="table">
+        <i data-lucide="table-2"></i>
+        <span>План</span>
+      </button>
+      <button type="button" class="bottom-nav-item" data-nav="reports">
+        <i data-lucide="images"></i>
+        <span>Отчёты</span>
+        <span id="bottomReportsBadge" class="bottom-badge hidden">0</span>
+      </button>
+      <button type="button" class="bottom-nav-item hidden" data-nav="adminUsers" data-admin-only="true">
+        <i data-lucide="users"></i>
+        <span>Доступы</span>
+      </button>
+    </nav>
   </div>
 
   <!-- ===== МОДАЛЬНОЕ ОКНО: ЗАГРУЗКА ФОТООТЧЁТА (УЧИТЕЛЬ) ===== -->
@@ -315,7 +369,7 @@
     </div>
   </div>
 
-  <!-- ===== МОДАЛЬНОЕ ОКНО: ДЕТАЛИ МЕРОПРИЯТИЯ (КАЛЕНДАРЬ) ===== -->
+  <!-- ===== МОДАЛЬНОЕ ОКНО: ДЕТАЛИ МЕРОПРИЯТИЯ ===== -->
   <div id="eventDetailsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-dialog">
       <div class="modal-header">
