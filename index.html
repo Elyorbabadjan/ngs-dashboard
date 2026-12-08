@@ -20,8 +20,9 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/style.css" />
 
-  <!-- Векторные иконки Lucide -->
+  <!-- Векторные иконки Lucide и SheetJS (Excel .xlsx) -->
   <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js" defer></script>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js" defer></script>
 </head>
 <body>
   <!-- Глобальный индикатор загрузки -->
@@ -487,6 +488,73 @@
           </button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- ===== МОДАЛЬНОЕ ОКНО: УМНЫЙ ИМПОРТ ИЗ EXCEL (.XLSX) (АДМИН) ===== -->
+  <div id="excelImportModal" class="modal-backdrop modal-sheet hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-dialog-sheet modal-dialog-wide">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">Умный импорт плана из Excel (.xlsx)</h3>
+          <p class="section-subtitle">Проверка наложений на общешкольные мероприятия и пакетная загрузка</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="excelImportModal" aria-label="Закрыть">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+
+      <div class="import-steps">
+        <!-- Шаг 1 -->
+        <div class="import-step-box">
+          <div class="import-step-title">Шаг 1. Скачайте шаблон со справочником учителей и классов</div>
+          <p class="section-subtitle" style="margin-bottom: 10px;">
+            Файл содержит лист «План_мероприятий» с примерами и лист «Справочник_для_справки» с актуальными ФИО, логинами и классами.
+          </p>
+          <button type="button" id="downloadExcelTemplateBtn" class="btn btn-secondary">
+            <i data-lucide="file-spreadsheet"></i>
+            <span>Скачать шаблон Excel (NGS)</span>
+          </button>
+        </div>
+
+        <!-- Шаг 2 -->
+        <div class="import-step-box">
+          <div class="import-step-title">Шаг 2. Загрузите заполненный файл (.xlsx) для проверки</div>
+          <label for="excelFileInput" class="photo-dropzone" style="min-height: 104px; margin-top: 8px;">
+            <i data-lucide="upload-cloud"></i>
+            <span class="photo-dropzone-title">Выбрать Excel-файл (.xlsx / .xls)</span>
+            <span id="excelFileNameLabel" class="photo-dropzone-sub">Проверка дат, учителей, классов и наложений выполнится мгновенно</span>
+            <input id="excelFileInput" type="file" accept=".xlsx,.xls" class="sr-only-input" />
+          </label>
+        </div>
+
+        <!-- Сводка и предпросмотр -->
+        <div id="excelPreviewSection" class="hidden">
+          <div id="excelStatsBar" class="import-stats-bar"></div>
+          <div class="table-wrap import-preview-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Строка</th>
+                  <th>Дата / Тип</th>
+                  <th>Мероприятие и параметры</th>
+                  <th>Статус проверки</th>
+                </tr>
+              </thead>
+              <tbody id="excelPreviewBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" class="btn btn-secondary" data-close-modal="excelImportModal">Закрыть</button>
+        <button type="button" id="excelUploadValidBtn" class="btn btn-primary hidden" disabled>
+          <i data-lucide="check-circle-2"></i>
+          <span>Загрузить корректные мероприятия</span>
+        </button>
+      </div>
     </div>
   </div>
 

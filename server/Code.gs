@@ -151,6 +151,8 @@ function doPost(e) {
         return jsonResponse(handleAddEvent(payload));
       case 'bulkAddEvents':
         return jsonResponse(handleBulkAddEvents(payload));
+      case 'bulkCreateEvents':
+        return jsonResponse(handleBulkCreateEvents(payload));
       case 'updateEvent':
         return jsonResponse(handleUpdateEvent(payload));
       case 'deleteEvent':
@@ -916,8 +918,57 @@ function handleBulkAddEvents(payload) {
     ? payload.events
     : (Array.isArray(payload.items) ? payload.items : null);
 
+  return executeBulkCreateEvents(auth, items);
+}
+
+/**
+ * Обработчик action: 'bulkCreateEvents' (пакетный импорт из Excel только для роли admin).
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleBulkCreateEvents(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'bulkCreateEvents');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const items = Array.isArray(payload.eventsArray)
+    ? payload.eventsArray
+    : (Array.isArray(payload.events) ? payload.events : null);
+
+  return executeBulkCreateEvents(auth, items);
+}
+
+/**
+ * Записывает массив мероприятий в Events_Plan одним пакетным вызовом setValues().
+ * @param {Array<Object>} eventsArray
+ * @returns {Object}
+ */
+function bulkCreateEvents(eventsArray) {
+  const ss = getCoreSpreadsheet();
+  const eventsSheet = ensureSingleSheet(ss, SHEETS.EVENTS_PLAN);
+  const allEvents = getAllRecords(eventsSheet);
+  const nowTs = formatTimestamp(new Date());
+
+  let nextNumber = extractMaxIdNumber(allEvents, 'Event_ID', 'EVT-') + 1;
+  const createdIds = [];
+  const rowsToInsert = eventsArray.map(function (item) {
+    const eventId = 'EVT-' + padNumber(nextNumber, 4);
+    nextNumber += 1;
+    createdIds.push(eventId);
+    return buildEventRow(item, eventId, nowTs).map(sanitizeForSheet);
+  });
+
+  const startRow = Math.max(eventsSheet.getLastRow() + 1, 2);
+  const numCols = SHEET_HEADERS[SHEETS.EVENTS_PLAN].length;
+  eventsSheet.getRange(startRow, 1, rowsToInsert.length, numCols).setValues(rowsToInsert);
+
+  return { count: rowsToInsert.length, event_ids: createdIds, ss: ss };
+}
+
+function executeBulkCreateEvents(auth, items) {
   if (!items || items.length === 0) {
-    return { ok: false, code: 400, error: 'Передайте непустой массив events.' };
+    return { ok: false, code: 400, error: 'Передайте непустой массив мероприятий.' };
   }
 
   for (let i = 0; i < items.length; i++) {
@@ -934,36 +985,19 @@ function handleBulkAddEvents(payload) {
   lock.waitLock(CONFIG.LOCK_WAIT_MS);
 
   try {
-    const ss = getCoreSpreadsheet();
-    const eventsSheet = getSheetOrThrow(ss, SHEETS.EVENTS_PLAN);
-    const allEvents = getAllRecords(eventsSheet);
-    const nowTs = formatTimestamp(new Date());
-
-    let nextNumber = extractMaxIdNumber(allEvents, 'Event_ID', 'EVT-') + 1;
-    const createdIds = [];
-    const rowsToInsert = items.map(function (item) {
-      const eventId = 'EVT-' + padNumber(nextNumber, 4);
-      nextNumber += 1;
-      createdIds.push(eventId);
-      return buildEventRow(item, eventId, nowTs).map(sanitizeForSheet);
-    });
-
-    const startRow = Math.max(eventsSheet.getLastRow() + 1, 2);
-    const numCols = SHEET_HEADERS[SHEETS.EVENTS_PLAN].length;
-    eventsSheet.getRange(startRow, 1, rowsToInsert.length, numCols).setValues(rowsToInsert);
-
+    const result = bulkCreateEvents(items);
     writeAuditLog(
-      ss,
+      result.ss,
       String(auth.user.User_ID),
-      'admin',
+      auth.roles.join(','),
       'EVENT_BULK_CREATE',
-      'Пакетно добавлено мероприятий: ' + rowsToInsert.length + ' (' + createdIds[0] + ' .. ' + createdIds[createdIds.length - 1] + ')'
+      'Пакетно добавлено мероприятий: ' + result.count + ' (' + result.event_ids[0] + ' .. ' + result.event_ids[result.event_ids.length - 1] + ')'
     );
 
     return {
       ok: true,
       code: 201,
-      data: { count: rowsToInsert.length, event_ids: createdIds }
+      data: { count: result.count, event_ids: result.event_ids }
     };
   } finally {
     lock.releaseLock();

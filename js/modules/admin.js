@@ -11,6 +11,7 @@ import {
   CATEGORIES,
   normalizeCategory,
   getCategoryLabel,
+  normalizeScope,
   getScopeLabel,
   findBlockingSchoolEvent,
   generateDatesByWeekdays,
@@ -55,7 +56,8 @@ let adminState = {
   activeRole: 'admin',
   constructorMode: 'school', // 'school' | 'project'
   projectType: 'short', // 'short' | 'long'
-  prepDates: [] // массив строк YYYY-MM-DD
+  prepDates: [], // массив строк YYYY-MM-DD
+  excelValidPayloads: [] // проверенные строки Excel для bulkCreateEvents
 };
 
 let bound = false;
@@ -118,6 +120,11 @@ export function initAdminModule(refreshCallback) {
         return;
       }
 
+      if (e.target.closest('[data-action="open-excel-import"]')) {
+        openExcelImportModal();
+        return;
+      }
+
       if (e.target.closest('[data-action="open-bulk-modal"]')) {
         openModal('bulkEventsModal');
         return;
@@ -171,6 +178,19 @@ export function initAdminModule(refreshCallback) {
   bindModal('bulkEventsModal', 'bulkEventsForm', handleBulkAddEvents);
   bindModal('editEventModal', 'editEventForm', handleUpdateEvent);
   bindModal('resetPinModal', 'resetPinForm', handleResetPinSubmit);
+
+  // Модалка «Умный импорт из Excel»
+  const excelModal = document.getElementById('excelImportModal');
+  if (excelModal) {
+    excelModal.addEventListener('click', (e) => {
+      if (e.target === excelModal || e.target.closest('[data-close-modal="excelImportModal"]')) {
+        closeModal('excelImportModal');
+      }
+    });
+  }
+  document.getElementById('downloadExcelTemplateBtn')?.addEventListener('click', handleDownloadExcelTemplate);
+  document.getElementById('excelFileInput')?.addEventListener('change', handleExcelFileSelected);
+  document.getElementById('excelUploadValidBtn')?.addEventListener('click', handleExcelUploadValid);
 }
 
 function bindModal(modalId, formId, submitHandler) {
@@ -276,6 +296,12 @@ function renderAdminPlansTab() {
                   Проектная работа
                 </button>
               </div>
+            ` : ''}
+            ${isAdmin ? `
+              <button type="button" class="btn btn-primary btn-sm" data-action="open-excel-import">
+                <i data-lucide="file-spreadsheet"></i>
+                <span>Импорт плана из Excel (.xlsx)</span>
+              </button>
             ` : ''}
             <button type="button" class="btn btn-secondary btn-sm" data-action="open-bulk-modal">
               <i data-lucide="list-plus"></i>
@@ -980,5 +1006,376 @@ async function handleDeleteClass(classId) {
     if (onRefreshAll) await onRefreshAll();
   } catch (err) {
     showToast(err.message, 'error');
+  }
+}
+
+// === Умный импорт из Excel (.xlsx) с Pre-flight проверкой конфликтов ===
+
+function openExcelImportModal() {
+  adminState.excelValidPayloads = [];
+  const fileInput = document.getElementById('excelFileInput');
+  const fileNameLabel = document.getElementById('excelFileNameLabel');
+  const previewSection = document.getElementById('excelPreviewSection');
+  const uploadBtn = document.getElementById('excelUploadValidBtn');
+
+  if (fileInput) fileInput.value = '';
+  if (fileNameLabel) fileNameLabel.textContent = 'Проверка дат, учителей, классов и наложений выполнится мгновенно';
+  if (previewSection) previewSection.classList.add('hidden');
+  if (uploadBtn) {
+    uploadBtn.classList.add('hidden');
+    uploadBtn.disabled = true;
+  }
+
+  openModal('excelImportModal');
+  renderIcons();
+}
+
+function handleDownloadExcelTemplate() {
+  if (!window.XLSX) {
+    showToast('Библиотека Excel (SheetJS) ещё загружается. Попробуйте через секунду.', 'warn');
+    return;
+  }
+
+  const activeTeachers = adminState.users.filter((u) => u.status === 'Active');
+  const sampleTeacher1 = activeTeachers[0] ? (activeTeachers[0].login || activeTeachers[0].full_name) : 'teacher1';
+  const sampleTeacher2 = activeTeachers[1] ? (activeTeachers[1].login || activeTeachers[1].full_name) : '';
+  const sampleClass = adminState.classes[0] ? adminState.classes[0].name : '5 «А»';
+
+  const planRows = [
+    [
+      'Дата (ДД.ММ.ГГГГ)',
+      'Тип (Школьное / С классом)',
+      'Название мероприятия',
+      'Класс или Охват (Младшая / Старшая / Вся школа)',
+      'Ответственный (Логин или ФИО)',
+      'Помощник (Логин или ФИО, необязательно)'
+    ],
+    ['18.12.2026', 'Школьное', 'Новогодний праздник', 'Старшая школа', sampleTeacher1, ''],
+    ['19.12.2026', 'С классом', 'Открытый урок по математике', sampleClass, sampleTeacher1, sampleTeacher2]
+  ];
+
+  const refRows = [
+    ['--- УЧИТЕЛЯ И СОТРУДНИКИ ---', '', '', ''],
+    ['ФИО', 'Логин', 'Кафедра', 'Звено']
+  ];
+  activeTeachers.forEach((u) => {
+    refRows.push([u.full_name || '', u.login || '', u.department || '', u.stage || '']);
+  });
+  refRows.push(['', '', '', '']);
+  refRows.push(['--- СПРАВОЧНИК КЛАССОВ ---', '', '', '']);
+  refRows.push(['Название класса', 'Звено', '', '']);
+  adminState.classes.forEach((c) => {
+    refRows.push([c.name || '', c.stage || '', '', '']);
+  });
+
+  const wb = window.XLSX.utils.book_new();
+  const wsPlan = window.XLSX.utils.aoa_to_sheet(planRows);
+  wsPlan['!cols'] = [
+    { wch: 18 }, { wch: 24 }, { wch: 32 }, { wch: 36 }, { wch: 28 }, { wch: 28 }
+  ];
+  const wsRef = window.XLSX.utils.aoa_to_sheet(refRows);
+  wsRef['!cols'] = [{ wch: 30 }, { wch: 20 }, { wch: 22 }, { wch: 18 }];
+
+  window.XLSX.utils.book_append_sheet(wb, wsPlan, 'План_мероприятий');
+  window.XLSX.utils.book_append_sheet(wb, wsRef, 'Справочник_для_справки');
+  window.XLSX.writeFile(wb, 'NGS_Shablon_Plana.xlsx');
+}
+
+async function handleExcelFileSelected(e) {
+  const file = e.target.files?.[0];
+  if (!file) return;
+
+  if (!window.XLSX) {
+    showToast('Библиотека Excel (SheetJS) не загружена.', 'error');
+    return;
+  }
+
+  const label = document.getElementById('excelFileNameLabel');
+  if (label) label.textContent = `Файл: ${file.name}`;
+
+  try {
+    const buffer = await file.arrayBuffer();
+    const wb = window.XLSX.read(buffer, { type: 'array', cellDates: true });
+    const sheetName = wb.SheetNames.includes('План_мероприятий')
+      ? 'План_мероприятий'
+      : wb.SheetNames[0];
+    const ws = wb.Sheets[sheetName];
+    const rawRows = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+
+    const parsedRows = [];
+    // Пропускаем заголовок (индекс 0)
+    for (let i = 1; i < rawRows.length; i++) {
+      const cells = rawRows[i];
+      if (!Array.isArray(cells) || cells.every((c) => String(c || '').trim() === '')) {
+        continue;
+      }
+
+      const rowNum = i + 1;
+      const dateParsed = parseExcelDateCell(cells[0]);
+      const rawType = String(cells[1] || '').trim();
+      const title = String(cells[2] || '').trim();
+      const classOrScope = String(cells[3] || '').trim();
+      const rawResp = String(cells[4] || '').trim();
+      const rawAsst = String(cells[5] || '').trim();
+
+      const errors = [];
+      if (!dateParsed) {
+        errors.push('Некорректная дата (ожидается ДД.ММ.ГГГГ)');
+      }
+
+      const catKey = parseExcelEventType(rawType);
+      if (!catKey) {
+        errors.push('Неизвестный тип (укажите «Школьное» или «С классом»)');
+      }
+
+      if (!title) {
+        errors.push('Не указано название мероприятия');
+      }
+
+      const respUser = findUserByLoginOrName(rawResp);
+      if (!respUser) {
+        errors.push(`Ответственный «${rawResp || 'пусто'}» не найден в базе`);
+      }
+
+      let asstUser = null;
+      if (rawAsst) {
+        asstUser = findUserByLoginOrName(rawAsst);
+        if (!asstUser) {
+          errors.push(`Помощник «${rawAsst}» не найден в базе`);
+        }
+      }
+
+      let scopeVal = '';
+      let classObj = null;
+      if (catKey === 'school') {
+        scopeVal = parseExcelScope(classOrScope);
+        if (!scopeVal) {
+          errors.push('Укажите охват: «Младшая школа», «Старшая школа» или «Вся школа»');
+        }
+      } else if (catKey === 'class') {
+        classObj = findClassByName(classOrScope);
+        if (!classObj) {
+          errors.push(`Класс «${classOrScope || 'пусто'}» не найден в справочнике`);
+        }
+      }
+
+      parsedRows.push({
+        rowNum,
+        isoDate: dateParsed ? dateParsed.iso : '',
+        displayDate: dateParsed ? dateParsed.display : String(cells[0] || ''),
+        catKey,
+        title,
+        classOrScope,
+        respUser,
+        asstUser,
+        scopeVal,
+        classObj,
+        errors
+      });
+    }
+
+    // Двухпроходная проверка конфликтов: учитываем и базу, и школьные события внутри самого Excel
+    const excelSchoolEvents = parsedRows
+      .filter((r) => r.errors.length === 0 && r.catKey === 'school')
+      .map((r) => ({
+        category: 'school',
+        date: r.isoDate,
+        start_date: r.isoDate,
+        end_date: r.isoDate,
+        scope: r.scopeVal,
+        short_title: r.title
+      }));
+
+    const existingSchoolEvents = adminState.events.filter(
+      (ev) => normalizeCategory(ev.category) === 'school'
+    );
+    const allSchoolEvents = existingSchoolEvents.concat(excelSchoolEvents);
+
+    const validPayloads = [];
+    parsedRows.forEach((r) => {
+      if (r.errors.length === 0 && r.catKey === 'class') {
+        const classScope = normalizeScope(r.classObj.stage);
+        const conflict = findBlockingSchoolEvent(allSchoolEvents, r.isoDate, classScope);
+        if (conflict) {
+          r.errors.push(
+            `Конфликт — в этот день проходит общешкольное мероприятие «${conflict.short_title}» (${getScopeLabel(conflict.scope || 'all')})`
+          );
+        }
+      }
+
+      if (r.errors.length === 0) {
+        validPayloads.push({
+          category: r.catKey,
+          date: r.isoDate,
+          start_date: r.isoDate,
+          end_date: r.isoDate,
+          short_title: r.title,
+          responsible_id: r.respUser.user_id,
+          assistant_id: r.asstUser ? r.asstUser.user_id : '',
+          department: r.respUser.department || '',
+          scope: r.catKey === 'school' ? r.scopeVal : '',
+          class_id: r.classObj ? r.classObj.class_id : '',
+          class_name: r.classObj ? r.classObj.name : '',
+          stage: r.classObj ? r.classObj.stage : (r.catKey === 'school' ? getScopeLabel(r.scopeVal) : 'Общешкольная')
+        });
+      }
+    });
+
+    adminState.excelValidPayloads = validPayloads;
+    const errorCount = parsedRows.length - validPayloads.length;
+    renderExcelPreview(parsedRows, parsedRows.length, validPayloads.length, errorCount);
+  } catch (err) {
+    showToast('Не удалось прочитать Excel-файл: ' + err.message, 'error');
+  }
+}
+
+function parseExcelDateCell(val) {
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, '0');
+    const d = String(val.getDate()).padStart(2, '0');
+    return { iso: `${y}-${m}-${d}`, display: `${d}.${m}.${y}` };
+  }
+  if (typeof val === 'number' && window.XLSX?.SSF?.parse_date_code) {
+    const parsed = window.XLSX.SSF.parse_date_code(val);
+    if (parsed && parsed.y && parsed.m && parsed.d) {
+      const y = String(parsed.y);
+      const m = String(parsed.m).padStart(2, '0');
+      const d = String(parsed.d).padStart(2, '0');
+      return { iso: `${y}-${m}-${d}`, display: `${d}.${m}.${y}` };
+    }
+  }
+  const str = String(val || '').trim();
+  const ruMatch = str.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+  if (ruMatch) {
+    const d = ruMatch[1].padStart(2, '0');
+    const m = ruMatch[2].padStart(2, '0');
+    const y = ruMatch[3];
+    const dt = new Date(`${y}-${m}-${d}T00:00:00`);
+    if (!isNaN(dt.getTime()) && dt.getMonth() + 1 === Number(m) && dt.getDate() === Number(d)) {
+      return { iso: `${y}-${m}-${d}`, display: `${d}.${m}.${y}` };
+    }
+  }
+  const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) {
+    const [, y, m, d] = isoMatch;
+    return { iso: str, display: `${d}.${m}.${y}` };
+  }
+  return null;
+}
+
+function parseExcelEventType(raw) {
+  const low = String(raw || '').trim().toLowerCase();
+  if (low === 'школьное' || low === 'school' || low === 'школьное мероприятие') return 'school';
+  if (low === 'с классом' || low === 'классное' || low === 'class' || low === 'мероприятия с классом') return 'class';
+  return '';
+}
+
+function parseExcelScope(raw) {
+  const low = String(raw || '').trim().toLowerCase();
+  if (!low) return '';
+  if (low.includes('младш') || low === 'junior') return 'junior';
+  if (low.includes('старш') || low === 'senior') return 'senior';
+  if (low.includes('вся') || low === 'все' || low === 'all') return 'all';
+  return '';
+}
+
+function findUserByLoginOrName(query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return null;
+  return adminState.users.find((u) => {
+    if (u.status !== 'Active') return false;
+    const login = String(u.login || '').trim().toLowerCase();
+    const name = String(u.full_name || '').trim().toLowerCase();
+    return (login && login === q) || (name && name === q);
+  }) || null;
+}
+
+function findClassByName(query) {
+  const norm = (s) => String(s || '').trim().toLowerCase().replace(/[«»"'\s]+/g, '');
+  const q = norm(query);
+  if (!q) return null;
+  return adminState.classes.find((c) => norm(c.name) === q) || null;
+}
+
+function renderExcelPreview(rows, total, validCount, errorCount) {
+  const section = document.getElementById('excelPreviewSection');
+  const statsBar = document.getElementById('excelStatsBar');
+  const tbody = document.getElementById('excelPreviewBody');
+  const uploadBtn = document.getElementById('excelUploadValidBtn');
+
+  if (section) section.classList.remove('hidden');
+  if (statsBar) {
+    statsBar.innerHTML = `
+      <span>Всего строк: ${total}</span>
+      <span class="badge badge-done">Готово к загрузке: ${validCount}</span>
+      <span class="badge ${errorCount > 0 ? 'badge-danger' : 'badge-neutral'}">Конфликтов / ошибок: ${errorCount}</span>
+    `;
+  }
+
+  if (tbody) {
+    tbody.innerHTML = rows.length === 0
+      ? '<tr><td colspan="4" class="empty-state">В файле не найдено строк для импорта.</td></tr>'
+      : rows.map((r) => {
+          const isErr = r.errors.length > 0;
+          const respText = r.respUser ? r.respUser.full_name : '—';
+          const asstText = r.asstUser ? ` • Помощник: ${r.asstUser.full_name}` : '';
+          return `
+            <tr class="${isErr ? 'import-row-error' : ''}">
+              <td class="td-primary">
+                <div class="cell-title">Строка ${r.rowNum}</div>
+              </td>
+              <td data-label="Дата / Тип">
+                <div>${escapeHtml(r.displayDate)}</div>
+                <div class="cell-sub">${escapeHtml(r.catKey ? getCategoryLabel(r.catKey) : '—')}</div>
+              </td>
+              <td data-label="Мероприятие">
+                <div class="cell-title">${escapeHtml(r.title || '—')}</div>
+                <div class="cell-sub">${escapeHtml(r.classOrScope || '—')} • ${escapeHtml(respText)}${escapeHtml(asstText)}</div>
+                ${isErr ? `<div class="import-error-text">Строка ${r.rowNum} (${escapeHtml(r.displayDate)}): ${escapeHtml(r.errors.join('; '))}</div>` : ''}
+              </td>
+              <td data-label="Статус проверки">
+                <span class="badge ${isErr ? 'badge-danger' : 'badge-done'}">
+                  ${isErr ? 'Конфликт / Ошибка' : 'Готово'}
+                </span>
+              </td>
+            </tr>
+          `;
+        }).join('');
+  }
+
+  if (uploadBtn) {
+    uploadBtn.classList.toggle('hidden', validCount === 0);
+    uploadBtn.disabled = validCount === 0;
+    const span = uploadBtn.querySelector('span');
+    if (span) span.textContent = `Загрузить корректные мероприятия (${validCount} шт.)`;
+  }
+  renderIcons();
+}
+
+async function handleExcelUploadValid() {
+  const payloads = adminState.excelValidPayloads;
+  if (!Array.isArray(payloads) || payloads.length === 0) return;
+
+  const btn = document.getElementById('excelUploadValidBtn');
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spinner"></span><span>Загрузка (${payloads.length} шт.)...</span>`;
+  }
+
+  try {
+    const res = await apiRequest('bulkCreateEvents', { eventsArray: payloads });
+    showToast(`Успешно импортировано мероприятий: ${res.data.count}`, 'success');
+    closeModal('excelImportModal');
+    adminState.excelValidPayloads = [];
+    if (onRefreshAll) await onRefreshAll();
+  } catch (err) {
+    showToast(err.message || 'Ошибка пакетной загрузки.', 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = '<i data-lucide="check-circle-2"></i><span>Загрузить корректные мероприятия</span>';
+      renderIcons();
+    }
   }
 }

@@ -245,7 +245,7 @@ ngs-dashboard/
 
 * `upload_photo_chunk` (`token`, `event_id`, `file_base64`, `mime_type`, `file_index`, `total_files`, `note`) → поштучный приём фото (проверка владельца задачи, статуса, MIME `jpeg/png/webp`, размера ≤ 2 МБ, лимита ≤ 10 фото). После последнего фото переводит задачу в `На проверке`.
 
-* `admin_save_event` (`token`, `event_data`) → создание, редактирование или перенос даты мероприятия (только роль `admin`).
+* `admin_save_event` / `addEvent` / `bulkCreateEvents` (`token`, `eventsArray`) → создание, редактирование, перенос или пакетный импорт мероприятий из Excel (только `admin` / `org_admin`).
 
 * `admin_delete_event` (`token`, `event_id`) → удаление ошибочной задачи (только роль `admin`).
 
