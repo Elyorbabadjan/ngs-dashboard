@@ -23,6 +23,9 @@ import {
   ensureDefaultClasses,
   initCustomDropdowns,
   syncCustomDropdown,
+  initCustomDatepickers,
+  syncCustomDatepicker,
+  initSearchableCombobox,
   triggerHeadShake,
   renderIcons,
   showToast
@@ -141,13 +144,16 @@ export function initDashboardModule(refreshCallback) {
       }
 
       if (e.target.closest('[data-action="open-create-class-event"]')) {
-        openCreateClassEventModal();
+        if (state.activeRole === 'admin') {
+          openCreateClassEventModal();
+        }
         return;
       }
 
       const quickCreateBtn = e.target.closest('[data-action="quick-create-event"]');
       if (quickCreateBtn) {
         e.stopPropagation();
+        if (state.activeRole !== 'admin') return;
         const dateStr = quickCreateBtn.getAttribute('data-date') || '';
         const holiday = getHolidayByDate(dateStr);
         if (holiday) {
@@ -393,6 +399,7 @@ export function renderDashboard(events, activeRole, usersMap = {}, currentUser =
     renderReportsTab();
   }
   initCustomDropdowns(document);
+  initCustomDatepickers(document);
   renderIcons();
 }
 
@@ -408,7 +415,7 @@ function renderActiveDashboardSection() {
 }
 
 function canEditPlansRole(role) {
-  return role === 'admin' || role === 'org_admin';
+  return role === 'admin';
 }
 
 function isManagerRole(role) {
@@ -463,7 +470,7 @@ function renderOverviewTab() {
       <div>
         <h1 class="greeting-title">${escapeHtml(greetingText)}</h1>
       </div>
-      ${isTeacher ? `
+      ${state.activeRole === 'admin' ? `
         <button type="button" class="btn btn-primary" data-action="open-create-class-event">
           <i data-lucide="plus"></i>
           <span>Добавить мероприятие с классом</span>
@@ -856,12 +863,12 @@ function renderTableTab() {
   );
 
   container.innerHTML = `
-    <div class="section-header">
+      <div class="section-header">
       <div>
         <h1 class="greeting-title">План таблицей</h1>
         <p class="section-subtitle">Полный список мероприятий с фильтрацией по направлениям и статусам</p>
       </div>
-      ${state.activeRole === 'teacher' ? `
+      ${state.activeRole === 'admin' ? `
         <button type="button" class="btn btn-primary" data-action="open-create-class-event">
           <i data-lucide="plus"></i>
           <span>Добавить мероприятие с классом</span>
@@ -1074,29 +1081,26 @@ function getHolidayByDate(iso) {
 }
 
 function renderCellHoverAction(iso, isSunday, holiday) {
-  if (isSunday) {
+  if (isSunday || state.activeRole !== 'admin') {
     return '';
   }
-  if (state.activeRole === 'admin') {
-    const titleText = holiday ? 'Снять выходной' : 'Назначить выходной';
-    return `
+  const titleText = holiday ? 'Снять выходной' : 'Назначить выходной';
+  return `
+    <div class="cal-cell-actions-group">
+      ${!holiday ? `
+        <button type="button" class="cal-cell-action cal-cell-action-add"
+          data-action="quick-create-event" data-date="${escapeHtml(iso)}"
+          title="Добавить мероприятие на ${escapeHtml(formatDateRu(iso))}" aria-label="Добавить мероприятие">
+          <i data-lucide="plus"></i>
+        </button>
+      ` : ''}
       <button type="button" class="cal-cell-action cal-cell-action-holiday ${holiday ? 'is-active' : ''}"
         data-action="open-holiday-modal" data-date="${escapeHtml(iso)}"
         title="${titleText}" aria-label="${titleText}">
         <i data-lucide="flag"></i>
       </button>
-    `;
-  }
-  if (!isSunday && !holiday) {
-    return `
-      <button type="button" class="cal-cell-action cal-cell-action-add"
-        data-action="quick-create-event" data-date="${escapeHtml(iso)}"
-        title="Добавить мероприятие на ${escapeHtml(formatDateRu(iso))}" aria-label="Добавить мероприятие">
-        <i data-lucide="plus"></i>
-      </button>
-    `;
-  }
-  return '';
+    </div>
+  `;
 }
 
 function renderMonthGrid(occByDate, todayIso) {
@@ -1193,6 +1197,7 @@ function toIsoDate(date) {
 // === Создание классного мероприятия учителем (с проверкой блокировки дат) ===
 
 function openCreateClassEventModal(presetDate = '') {
+  if (state.activeRole !== 'admin') return;
   const modal = document.getElementById('createClassEventModal');
   if (!modal) return;
 
@@ -1228,11 +1233,17 @@ function openCreateClassEventModal(presetDate = '') {
 
   document.getElementById('clsEvAssistantWrap')?.classList.add('hidden');
   document.getElementById('clsEvTitle').value = '';
-  document.getElementById('clsEvDate').value = presetDate || toIsoDate(new Date());
+  const clsDateInput = document.getElementById('clsEvDate');
+  if (clsDateInput) {
+    clsDateInput.value = presetDate || toIsoDate(new Date());
+  }
   validateClassEventDateLock();
 
   modal.classList.remove('hidden');
   initCustomDropdowns(modal);
+  initCustomDatepickers(modal);
+  if (clsDateInput) syncCustomDatepicker(clsDateInput);
+  if (asstSelect) initSearchableCombobox(asstSelect, 'Без помощника');
   renderIcons();
 }
 

@@ -24,6 +24,7 @@ import {
   ensureDefaultClasses,
   initCustomDropdowns,
   syncCustomDropdown,
+  initCustomDatepickers,
   renderIcons,
   showToast
 } from './utils.js';
@@ -495,6 +496,7 @@ function openModal(modalId) {
   if (modal) {
     modal.classList.remove('hidden');
     initCustomDropdowns(modal);
+    initCustomDatepickers(modal);
   }
 }
 
@@ -519,6 +521,7 @@ export function renderAdminPanels(events, users, classes = [], activeRole = 'adm
   }
   populateModalUserSelects();
   initCustomDropdowns(document);
+  initCustomDatepickers(document);
   renderIcons();
 }
 
@@ -2613,59 +2616,79 @@ async function handleHomeroomSelectChange(e) {
 
 let pinPopoverBound = false;
 let pinPopoverFadeTimer = null;
+let activePinPopoverEl = null;
 
 function closePinViewerPopover(animate = false) {
-  const popover = document.getElementById('pinViewerPopover');
-  const bodyEl = document.getElementById('pinPopoverBody');
-  if (!popover || popover.classList.contains('hidden')) return;
+  const popover = activePinPopoverEl || document.getElementById('pinViewerPopover');
+  if (!popover) return;
 
   if (pinPopoverFadeTimer) {
     clearTimeout(pinPopoverFadeTimer);
     pinPopoverFadeTimer = null;
   }
+
+  const removeNow = () => {
+    if (popover.parentNode) popover.parentNode.removeChild(popover);
+    if (activePinPopoverEl === popover) activePinPopoverEl = null;
+  };
 
   if (animate) {
     if (popover.classList.contains('is-fading-out')) return;
     popover.classList.add('is-fading-out');
     pinPopoverFadeTimer = setTimeout(() => {
-      popover.classList.add('hidden');
-      popover.classList.remove('is-fading-out');
-      if (bodyEl) bodyEl.innerHTML = '';
+      removeNow();
       pinPopoverFadeTimer = null;
     }, 180);
   } else {
-    popover.classList.add('hidden');
-    popover.classList.remove('is-fading-out');
-    if (bodyEl) bodyEl.innerHTML = '';
+    removeNow();
   }
 }
 
 function openPinViewerPopover(userId, anchorBtn) {
-  const popover = document.getElementById('pinViewerPopover');
-  const nameEl = document.getElementById('pinPopoverName');
-  const bodyEl = document.getElementById('pinPopoverBody');
   const user = adminState.users.find((u) => u.user_id === userId);
-  if (!popover || !nameEl || !bodyEl || !user) return;
+  if (!user) return;
 
-  if (pinPopoverFadeTimer) {
-    clearTimeout(pinPopoverFadeTimer);
-    pinPopoverFadeTimer = null;
-  }
-  popover.classList.remove('is-fading-out');
+  closePinViewerPopover(false);
+
+  const popover = document.createElement('div');
+  popover.id = 'pinViewerPopover';
+  popover.className = 'pin-popover';
+  popover.setAttribute('role', 'dialog');
+  popover.setAttribute('aria-label', 'PIN-код сотрудника');
+  popover.innerHTML = `
+    <div class="pin-popover-header">
+      <span id="pinPopoverName" class="pin-popover-title"></span>
+      <button type="button" id="pinPopoverCloseBtn" class="btn btn-ghost btn-icon-sm" aria-label="Закрыть">
+        <i data-lucide="x"></i>
+      </button>
+    </div>
+    <div id="pinPopoverBody" class="pin-popover-body"></div>
+  `;
+  document.body.appendChild(popover);
+  activePinPopoverEl = popover;
+
+  const nameEl = popover.querySelector('#pinPopoverName');
+  const bodyEl = popover.querySelector('#pinPopoverBody');
+  popover.querySelector('#pinPopoverCloseBtn')?.addEventListener('click', () => closePinViewerPopover(false));
 
   if (!pinPopoverBound) {
     pinPopoverBound = true;
-    document.getElementById('pinPopoverCloseBtn')?.addEventListener('click', () => closePinViewerPopover(false));
+    const handlePinScrollFade = (ev) => {
+      const cur = activePinPopoverEl;
+      if (!cur) return;
+      if (ev && ev.target && (ev.target === cur || cur.contains(ev.target))) return;
+      closePinViewerPopover(true);
+    };
+
     document.addEventListener('click', (ev) => {
-      if (popover.classList.contains('hidden')) return;
-      if (popover.contains(ev.target) || ev.target.closest('[data-action="view-user-pin"]')) return;
+      const cur = activePinPopoverEl;
+      if (!cur) return;
+      if (cur.contains(ev.target) || ev.target.closest('[data-action="view-user-pin"]')) return;
       closePinViewerPopover(true);
     });
-    window.addEventListener('scroll', (ev) => {
-      if (popover.classList.contains('hidden')) return;
-      if (ev.target && (ev.target === popover || popover.contains(ev.target))) return;
-      closePinViewerPopover(true);
-    }, { passive: true, capture: true });
+    document.addEventListener('scroll', handlePinScrollFade, { capture: true, passive: true });
+    window.addEventListener('wheel', handlePinScrollFade, { passive: true });
+    window.addEventListener('touchmove', handlePinScrollFade, { passive: true });
   }
 
   nameEl.textContent = user.full_name || user.login || 'Сотрудник';
@@ -2725,7 +2748,6 @@ function openPinViewerPopover(userId, anchorBtn) {
   };
 
   renderBody(knownPin);
-  popover.classList.remove('hidden');
 
   if (anchorBtn) {
     const rect = anchorBtn.getBoundingClientRect();

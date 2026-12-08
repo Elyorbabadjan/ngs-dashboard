@@ -44,6 +44,8 @@ import {
   ensureDefaultClasses,
   initCustomDropdowns,
   syncCustomDropdown,
+  setCustomDatepickerHolidaysProvider,
+  initCustomDatepickers,
   triggerTactilePop,
   triggerHeadShake,
   renderIcons,
@@ -184,7 +186,9 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   bootstrapAuth();
+  setCustomDatepickerHolidaysProvider(() => appState.holidays);
   initCustomDropdowns(document);
+  initCustomDatepickers(document);
 });
 
 async function bootstrapAuth() {
@@ -650,10 +654,11 @@ function renderWorkspaceViews() {
     appState.classes,
     appState.holidays
   );
-  if (appState.activeRole === 'admin' || appState.activeRole === 'org_admin') {
+  if (appState.activeRole === 'admin') {
     renderAdminPanels(appState.events, appState.users, appState.classes, appState.activeRole);
   }
   initCustomDropdowns(document);
+  initCustomDatepickers(document);
   renderIcons();
 }
 

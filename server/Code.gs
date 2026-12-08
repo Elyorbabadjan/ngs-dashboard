@@ -1120,8 +1120,11 @@ function handleGetEvents(payload) {
  * @returns {Object}
  */
 function handleAddEvent(payload) {
-  const auth = requireAuthorizedUser(payload, ['admin', 'org_admin', 'dept_head', 'teacher'], 'addEvent');
+  const auth = requireAuthorizedUser(payload, ['admin'], 'addEvent');
   if (!auth.ok) {
+    if (auth.code === 403) {
+      return { ok: false, code: 403, error: 'Access denied: only admin can modify events' };
+    }
     return auth;
   }
 
@@ -1220,8 +1223,11 @@ function handleAddEvent(payload) {
  * @returns {Object}
  */
 function handleBulkAddEvents(payload) {
-  const auth = requireAuthorizedUser(payload, ['admin', 'org_admin'], 'bulkAddEvents');
+  const auth = requireAuthorizedUser(payload, ['admin'], 'bulkAddEvents');
   if (!auth.ok) {
+    if (auth.code === 403) {
+      return { ok: false, code: 403, error: 'Access denied: only admin can modify events' };
+    }
     return auth;
   }
 
@@ -1240,6 +1246,9 @@ function handleBulkAddEvents(payload) {
 function handleBulkCreateEvents(payload) {
   const auth = requireAuthorizedUser(payload, ['admin'], 'bulkCreateEvents');
   if (!auth.ok) {
+    if (auth.code === 403) {
+      return { ok: false, code: 403, error: 'Access denied: only admin can modify events' };
+    }
     return auth;
   }
 
@@ -1322,8 +1331,11 @@ function executeBulkCreateEvents(auth, items) {
  * @returns {Object}
  */
 function handleUpdateEvent(payload) {
-  const auth = requireAuthorizedUser(payload, ['admin', 'org_admin'], 'updateEvent');
+  const auth = requireAuthorizedUser(payload, ['admin'], 'updateEvent');
   if (!auth.ok) {
+    if (auth.code === 403) {
+      return { ok: false, code: 403, error: 'Access denied: only admin can modify events' };
+    }
     return auth;
   }
 
@@ -1447,6 +1459,9 @@ function handleUpdateEvent(payload) {
 function handleDeleteEvent(payload) {
   const auth = requireAuthorizedUser(payload, ['admin'], 'deleteEvent');
   if (!auth.ok) {
+    if (auth.code === 403) {
+      return { ok: false, code: 403, error: 'Access denied: only admin can modify events' };
+    }
     return auth;
   }
 

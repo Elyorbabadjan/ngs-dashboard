@@ -1497,6 +1497,11 @@ button, input, select, textarea {
 }
 .cal-month-cell.is-today .cal-month-date { background: #1E293B; color: #FFFFFF; }
 
+.cal-cell-actions-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
 /* Кнопки при наведении на ячейку (иконка флага для админа, + для учителей и руководства) */
 .cal-cell-action {
   display: inline-flex;
@@ -2910,7 +2915,7 @@ html.theme-collapsing::view-transition-new(root) { z-index: 1; }
 .pin-reset-btn-full {
   width: 100%;
   box-sizing: border-box;
-  white-space: normal;
+  white-space: normal !important;
   text-align: center;
   display: flex;
   align-items: center;
@@ -3299,4 +3304,245 @@ html.theme-collapsing::view-transition-new(root) { z-index: 1; }
 }
 .head-shake {
   animation: head-shake 360ms ease-in-out;
+}
+
+/* Кастомный Datepicker */
+.custom-datepicker {
+  position: relative;
+  width: 100%;
+}
+.custom-dp-trigger {
+  width: 100%;
+  min-height: 46px;
+  padding: 9px 12px;
+  background: var(--bg-card);
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 0.94rem;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.custom-dp-trigger:hover:not(:disabled) {
+  border-color: #CBD5E1;
+}
+.custom-dp-trigger.is-open,
+.custom-dp-trigger:focus-visible {
+  outline: none;
+  border-color: #1E293B;
+  box-shadow: 0 0 0 3px rgba(30, 41, 59, 0.08);
+}
+.custom-dp-icon {
+  width: 17px;
+  height: 17px;
+  color: var(--text-meta);
+  display: inline-flex;
+  flex-shrink: 0;
+}
+.custom-dp-icon svg {
+  width: 17px;
+  height: 17px;
+}
+.custom-dp-label.is-placeholder {
+  color: var(--text-meta);
+}
+.custom-datepicker-menu {
+  position: fixed;
+  z-index: 9999;
+  width: 286px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  padding: 12px;
+  box-shadow: 0 14px 32px -6px rgba(15, 23, 42, 0.16), 0 6px 12px -4px rgba(15, 23, 42, 0.08);
+  animation: modal-pop-in 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.dp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.dp-month-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+.dp-nav-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 1rem;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.14s ease;
+}
+.dp-nav-btn:hover {
+  background: #E2E8F0;
+}
+.dp-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-meta);
+  margin-bottom: 6px;
+}
+.dp-weekdays .is-sunday {
+  color: #94A3B8;
+}
+.dp-days-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+}
+.dp-day-btn {
+  height: 34px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.86rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.dp-day-btn:hover:not(.is-disabled):not(.is-selected) {
+  background: #F1F5F9;
+}
+.dp-day-btn.is-today:not(.is-selected) {
+  border-color: #94A3B8;
+  font-weight: 700;
+}
+.dp-day-btn.is-selected {
+  background: #1E293B;
+  color: #FFFFFF;
+  font-weight: 700;
+}
+.dp-day-btn.is-disabled {
+  color: #94A3B8;
+  background: #F3F4F6;
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+.dp-footer {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-hairline);
+}
+.dp-quick-btn {
+  flex: 1;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.14s ease;
+}
+.dp-quick-btn:hover {
+  background: #E2E8F0;
+}
+[data-theme="dark"] .custom-dp-trigger {
+  background: #111827;
+  border-color: #1E293B;
+}
+[data-theme="dark"] .dp-nav-btn:hover,
+[data-theme="dark"] .dp-day-btn:hover:not(.is-disabled):not(.is-selected),
+[data-theme="dark"] .dp-quick-btn:hover {
+  background: #1E293B;
+  color: #F8FAFC;
+}
+[data-theme="dark"] .dp-day-btn.is-selected {
+  background: #334155;
+  color: #F8FAFC;
+}
+[data-theme="dark"] .dp-day-btn.is-disabled {
+  background: #0F172A;
+  color: #475569;
+}
+
+/* Умный поиск помощника (Combobox) */
+.custom-combobox {
+  position: relative;
+  width: 100%;
+}
+.custom-combobox-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.custom-combobox-input {
+  padding-right: 36px;
+}
+.custom-combobox-clear {
+  position: absolute;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-meta);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.custom-combobox-clear:hover {
+  background: #E2E8F0;
+  color: var(--text-primary);
+}
+[data-theme="dark"] .custom-combobox-clear:hover {
+  background: #1E293B;
+  color: #F8FAFC;
+}
+.custom-combobox-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  background: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  padding: 4px;
+  max-height: 220px;
+  overflow-y: auto;
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.14);
+}
+.combobox-highlight {
+  background: #FEF08A;
+  color: #0F172A;
+  padding: 0 2px;
+  border-radius: 3px;
+}
+[data-theme="dark"] .combobox-highlight {
+  background: #854D0E;
+  color: #FEF9C3;
+}
+.combobox-empty {
+  padding: 10px 12px;
+  font-size: 0.85rem;
+  color: var(--text-meta);
+  text-align: center;
 }

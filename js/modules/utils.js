@@ -632,3 +632,397 @@ export function triggerHeadShake(el) {
   void el.offsetWidth;
   el.classList.add('head-shake');
 }
+
+// === Кастомный Datepicker (замена нативного input[type="date"]) ===
+
+const DP_MONTHS_NOM = [
+  'Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь',
+  'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'
+];
+const DP_WEEKDAYS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+
+let dpHolidaysProvider = () => [];
+let activeDpMenu = null;
+let activeDpInput = null;
+let activeDpTrigger = null;
+let dpGlobalBound = false;
+
+export function setCustomDatepickerHolidaysProvider(fn) {
+  if (typeof fn === 'function') {
+    dpHolidaysProvider = fn;
+  }
+}
+
+function dpToIso(date) {
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, '0'),
+    String(date.getDate()).padStart(2, '0')
+  ].join('-');
+}
+
+function dpFormatDisplay(iso) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ''))) return 'Выберите дату';
+  const [y, m, d] = iso.split('-');
+  return `${d}.${m}.${y}`;
+}
+
+function dpGetHolidayTitle(iso) {
+  const list = dpHolidaysProvider() || [];
+  const found = list.find((h) => String(h.date || '').trim() === iso);
+  return found ? String(found.title || 'Выходной') : '';
+}
+
+function dpIsSunday(date) {
+  return date.getDay() === 0;
+}
+
+function closeActiveDatepicker() {
+  if (activeDpMenu && activeDpMenu.parentNode) {
+    activeDpMenu.parentNode.removeChild(activeDpMenu);
+  }
+  if (activeDpTrigger) {
+    activeDpTrigger.classList.remove('is-open');
+  }
+  activeDpMenu = null;
+  activeDpInput = null;
+  activeDpTrigger = null;
+}
+
+function bindGlobalDatepickerEvents() {
+  if (dpGlobalBound) return;
+  dpGlobalBound = true;
+
+  document.addEventListener('click', (e) => {
+    if (!activeDpMenu) return;
+    if (activeDpMenu.contains(e.target)) return;
+    if (activeDpTrigger && activeDpTrigger.contains(e.target)) return;
+    closeActiveDatepicker();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && activeDpMenu) {
+      closeActiveDatepicker();
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    if (activeDpMenu) closeActiveDatepicker();
+  });
+
+  document.addEventListener('scroll', (e) => {
+    if (!activeDpMenu) return;
+    if (e.target === activeDpMenu || activeDpMenu.contains(e.target)) return;
+    closeActiveDatepicker();
+  }, { capture: true, passive: true });
+}
+
+export function syncCustomDatepicker(inputEl) {
+  if (!inputEl || !inputEl._dpWrapper) return;
+  const labelEl = inputEl._dpWrapper.querySelector('.custom-dp-label');
+  const trigger = inputEl._dpWrapper.querySelector('.custom-dp-trigger');
+  if (labelEl) {
+    const val = String(inputEl.value || '').trim();
+    labelEl.textContent = dpFormatDisplay(val);
+    labelEl.classList.toggle('is-placeholder', !val);
+  }
+  if (trigger) {
+    trigger.disabled = Boolean(inputEl.disabled);
+  }
+}
+
+function openDatepickerMenu(inputEl, triggerBtn) {
+  if (inputEl.disabled) return;
+  if (activeDpInput === inputEl) {
+    closeActiveDatepicker();
+    return;
+  }
+  closeActiveDatepicker();
+
+  const initialIso = /^\d{4}-\d{2}-\d{2}$/.test(inputEl.value) ? inputEl.value : dpToIso(new Date());
+  const parts = initialIso.split('-').map(Number);
+  let viewYear = parts[0];
+  let viewMonth = parts[1] - 1;
+
+  const menu = document.createElement('div');
+  menu.className = 'custom-datepicker-menu';
+  document.body.appendChild(menu);
+
+  const selectDateValue = (iso, btnEl) => {
+    const p = iso.split('-').map(Number);
+    const dt = new Date(p[0], p[1] - 1, p[2]);
+    const holTitle = dpGetHolidayTitle(iso);
+    if (dpIsSunday(dt) || holTitle) {
+      triggerHeadShake(btnEl || menu);
+      showToast(
+        holTitle ? `Выходной («${holTitle}»). Выбор даты заблокирован.` : 'Воскресенье — выходной день. Выбор даты заблокирован.',
+        'warn'
+      );
+      return;
+    }
+    const changed = inputEl.value !== iso;
+    inputEl.value = iso;
+    syncCustomDatepicker(inputEl);
+    closeActiveDatepicker();
+    if (changed) {
+      inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  };
+
+  const renderCalendarBody = () => {
+    const first = new Date(viewYear, viewMonth, 1);
+    const last = new Date(viewYear, viewMonth + 1, 0);
+    const startDay = first.getDay() === 0 ? 6 : first.getDay() - 1;
+    const todayIso = dpToIso(new Date());
+    const selectedIso = String(inputEl.value || '').trim();
+
+    let daysHtml = '';
+    for (let b = 0; b < startDay; b++) {
+      daysHtml += '<span class="dp-day-blank"></span>';
+    }
+    for (let d = 1; d <= last.getDate(); d++) {
+      const dt = new Date(viewYear, viewMonth, d);
+      const iso = dpToIso(dt);
+      const isSun = dpIsSunday(dt);
+      const hol = dpGetHolidayTitle(iso);
+      const isDisabled = isSun || Boolean(hol);
+      const isSelected = iso === selectedIso;
+      const isToday = iso === todayIso;
+      daysHtml += `
+        <button type="button"
+          class="dp-day-btn ${isSelected ? 'is-selected' : ''} ${isToday ? 'is-today' : ''} ${isDisabled ? 'is-disabled' : ''}"
+          data-dp-iso="${iso}"
+          ${hol ? `title="${escapeHtml(hol)}"` : (isSun ? 'title="Воскресенье — выходной"' : '')}>
+          ${d}
+        </button>
+      `;
+    }
+
+    const tomorrowDate = new Date();
+    tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+    const tomorrowIso = dpToIso(tomorrowDate);
+
+    menu.innerHTML = `
+      <div class="dp-header">
+        <button type="button" class="dp-nav-btn" data-dp-nav="-1" aria-label="Предыдущий месяц">‹</button>
+        <span class="dp-month-title">${DP_MONTHS_NOM[viewMonth]} ${viewYear}</span>
+        <button type="button" class="dp-nav-btn" data-dp-nav="1" aria-label="Следующий месяц">›</button>
+      </div>
+      <div class="dp-weekdays">
+        ${DP_WEEKDAYS.map((w, idx) => `<span class="${idx === 6 ? 'is-sunday' : ''}">${w}</span>`).join('')}
+      </div>
+      <div class="dp-days-grid">${daysHtml}</div>
+      <div class="dp-footer">
+        <button type="button" class="dp-quick-btn" data-dp-quick="${todayIso}">Сегодня</button>
+        <button type="button" class="dp-quick-btn" data-dp-quick="${tomorrowIso}">Завтра</button>
+      </div>
+    `;
+  };
+
+  renderCalendarBody();
+
+  menu.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const navBtn = e.target.closest('[data-dp-nav]');
+    if (navBtn) {
+      const delta = Number(navBtn.getAttribute('data-dp-nav'));
+      viewMonth += delta;
+      if (viewMonth < 0) { viewMonth = 11; viewYear -= 1; }
+      if (viewMonth > 11) { viewMonth = 0; viewYear += 1; }
+      renderCalendarBody();
+      return;
+    }
+    const dayBtn = e.target.closest('[data-dp-iso]');
+    if (dayBtn) {
+      selectDateValue(dayBtn.getAttribute('data-dp-iso'), dayBtn);
+      return;
+    }
+    const quickBtn = e.target.closest('[data-dp-quick]');
+    if (quickBtn) {
+      selectDateValue(quickBtn.getAttribute('data-dp-quick'), quickBtn);
+    }
+  });
+
+  const rect = triggerBtn.getBoundingClientRect();
+  const menuW = 286;
+  const menuH = 310;
+  let left = rect.left;
+  if (left + menuW > window.innerWidth - 8) {
+    left = Math.max(8, window.innerWidth - menuW - 8);
+  }
+  const spaceBelow = window.innerHeight - rect.bottom - 8;
+  const top = spaceBelow < menuH && rect.top > menuH
+    ? Math.max(8, rect.top - menuH - 6)
+    : Math.min(window.innerHeight - menuH - 8, rect.bottom + 6);
+
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+
+  triggerBtn.classList.add('is-open');
+  activeDpMenu = menu;
+  activeDpInput = inputEl;
+  activeDpTrigger = triggerBtn;
+}
+
+export function initCustomDatepickers(root = document) {
+  bindGlobalDatepickerEvents();
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+
+  root.querySelectorAll('input[type="date"]:not([data-native="true"])').forEach((inputEl) => {
+    if (inputEl._dpWrapper && inputEl._dpWrapper.isConnected) {
+      syncCustomDatepicker(inputEl);
+      return;
+    }
+
+    inputEl.classList.add('custom-select-native');
+    inputEl.setAttribute('tabindex', '-1');
+    inputEl.setAttribute('aria-hidden', 'true');
+
+    const wrapper = document.createElement('div');
+    wrapper.className = 'custom-datepicker';
+
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'custom-dp-trigger';
+
+    const iconSpan = document.createElement('span');
+    iconSpan.className = 'custom-dp-icon';
+    iconSpan.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="4" rx="2" ry="2"/><line x1="16" x2="16" y1="2" y2="6"/><line x1="8" x2="8" y1="2" y2="6"/><line x1="3" x2="21" y1="10" y2="10"/></svg>';
+
+    const labelSpan = document.createElement('span');
+    labelSpan.className = 'custom-dp-label';
+
+    trigger.appendChild(iconSpan);
+    trigger.appendChild(labelSpan);
+    wrapper.appendChild(trigger);
+
+    if (inputEl.parentNode) {
+      inputEl.parentNode.insertBefore(wrapper, inputEl.nextSibling);
+    }
+
+    inputEl._dpWrapper = wrapper;
+    syncCustomDatepicker(inputEl);
+
+    trigger.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      openDatepickerMenu(inputEl, trigger);
+    });
+
+    inputEl.addEventListener('change', () => syncCustomDatepicker(inputEl));
+  });
+}
+
+// === Умный поиск сотрудника (Combobox с автодополнением) ===
+
+export function initSearchableCombobox(selectEl, emptyLabel = 'Без помощника') {
+  if (!selectEl) return;
+
+  selectEl.setAttribute('data-native', 'true');
+  selectEl.classList.add('custom-select-native');
+  selectEl.setAttribute('tabindex', '-1');
+
+  let wrapper = selectEl._comboboxWrapper;
+  if (!wrapper || !wrapper.isConnected) {
+    wrapper = document.createElement('div');
+    wrapper.className = 'custom-combobox';
+    wrapper.innerHTML = `
+      <div class="custom-combobox-field">
+        <input type="text" class="input custom-combobox-input" placeholder="Начните вводить ФИО или кафедру..." autocomplete="off" />
+        <button type="button" class="custom-combobox-clear hidden" aria-label="Сбросить выбор" title="Сбросить">×</button>
+      </div>
+      <div class="custom-combobox-menu hidden" role="listbox"></div>
+    `;
+    if (selectEl.parentNode) {
+      selectEl.parentNode.insertBefore(wrapper, selectEl.nextSibling);
+    }
+    selectEl._comboboxWrapper = wrapper;
+
+    const inputEl = wrapper.querySelector('.custom-combobox-input');
+    const clearBtn = wrapper.querySelector('.custom-combobox-clear');
+    const menuEl = wrapper.querySelector('.custom-combobox-menu');
+
+    const getOptionsData = () => Array.from(selectEl.options).map((opt) => ({
+      value: opt.value,
+      label: opt.textContent.trim()
+    }));
+
+    const highlightMatch = (text, query) => {
+      if (!query) return escapeHtml(text);
+      const lowText = text.toLowerCase();
+      const idx = lowText.indexOf(query.toLowerCase());
+      if (idx === -1) return escapeHtml(text);
+      const before = text.slice(0, idx);
+      const match = text.slice(idx, idx + query.length);
+      const after = text.slice(idx + query.length);
+      return `${escapeHtml(before)}<mark class="combobox-highlight">${escapeHtml(match)}</mark>${escapeHtml(after)}`;
+    };
+
+    const renderList = (query = '') => {
+      const q = String(query || '').trim().toLowerCase();
+      const opts = getOptionsData();
+      const filtered = q
+        ? opts.filter((o) => o.value && o.label.toLowerCase().includes(q))
+        : opts;
+
+      if (filtered.length === 0) {
+        menuEl.innerHTML = '<div class="combobox-empty">Сотрудники не найдены</div>';
+      } else {
+        menuEl.innerHTML = filtered.map((o) => {
+          const isSelected = o.value === selectEl.value;
+          const displayLabel = !o.value ? emptyLabel : o.label;
+          return `
+            <button type="button" class="custom-dropdown-item ${isSelected ? 'is-selected' : ''}" data-cb-val="${escapeHtml(o.value)}">
+              <span class="custom-dropdown-item-text">${highlightMatch(displayLabel, q)}</span>
+              ${isSelected ? '<span class="custom-dropdown-check">✓</span>' : ''}
+            </button>
+          `;
+        }).join('');
+      }
+      menuEl.classList.remove('hidden');
+    };
+
+    inputEl.addEventListener('focus', () => renderList(inputEl.value));
+    inputEl.addEventListener('input', () => {
+      clearBtn.classList.toggle('hidden', !inputEl.value);
+      renderList(inputEl.value);
+    });
+
+    clearBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      selectEl.value = '';
+      inputEl.value = '';
+      clearBtn.classList.add('hidden');
+      menuEl.classList.add('hidden');
+      selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    menuEl.addEventListener('click', (e) => {
+      const item = e.target.closest('[data-cb-val]');
+      if (!item) return;
+      const val = item.getAttribute('data-cb-val') || '';
+      selectEl.value = val;
+      inputEl.value = val ? (selectEl.selectedOptions[0]?.textContent.trim() || '') : '';
+      clearBtn.classList.toggle('hidden', !val);
+      menuEl.classList.add('hidden');
+      selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!wrapper.contains(e.target)) {
+        menuEl.classList.add('hidden');
+      }
+    });
+  }
+
+  // Синхронизируем текущее значение при повторном открытии модалки
+  const inputEl = wrapper.querySelector('.custom-combobox-input');
+  const clearBtn = wrapper.querySelector('.custom-combobox-clear');
+  const menuEl = wrapper.querySelector('.custom-combobox-menu');
+  if (inputEl && clearBtn) {
+    const val = selectEl.value;
+    inputEl.value = val ? (selectEl.selectedOptions[0]?.textContent.trim() || '') : '';
+    clearBtn.classList.toggle('hidden', !val);
+  }
+  if (menuEl) menuEl.classList.add('hidden');
+}
