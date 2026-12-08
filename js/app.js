@@ -205,7 +205,37 @@ async function bootstrapAuth() {
   renderIcons();
 }
 
+function smoothCloseModal(modal) {
+  if (!modal || modal.classList.contains('hidden') || modal.classList.contains('is-closing-smooth')) return;
+  modal.classList.add('is-closing-smooth');
+  setTimeout(() => {
+    modal.classList.add('hidden');
+    modal.classList.remove('is-closing-smooth');
+  }, 320);
+}
+
+function initModalScrollAutoClose() {
+  const handleExternalScroll = (e) => {
+    const openModals = Array.from(document.querySelectorAll('.modal-backdrop:not(.hidden):not(.is-closing-smooth)'));
+    if (openModals.length === 0) return;
+
+    const targetEl = e.target instanceof Element ? e.target : null;
+    if (targetEl && targetEl.closest('.modal-dialog, .custom-select-menu, .custom-combobox-menu, .custom-dp-popover, #pinPopover')) {
+      return;
+    }
+
+    openModals.forEach((modal) => {
+      smoothCloseModal(modal);
+    });
+  };
+
+  window.addEventListener('wheel', handleExternalScroll, { passive: true, capture: true });
+  window.addEventListener('touchmove', handleExternalScroll, { passive: true, capture: true });
+  document.addEventListener('scroll', handleExternalScroll, { passive: true, capture: true });
+}
+
 function bindGlobalEvents() {
+  initModalScrollAutoClose();
   document.addEventListener('click', async (e) => {
     if (e.target.closest('[data-action="reload-app"]')) {
       window.location.reload();
@@ -400,6 +430,7 @@ async function enterApplication(user, isBootstrap, suppressPreloader = false) {
     appState.classes = ensureDefaultClasses(cachedClasses);
     appState.holidays = Array.isArray(cachedHolidays) ? cachedHolidays : [];
     appState.hasRenderedData = true;
+    document.documentElement.dataset.appReady = '1';
     renderWorkspaceViews();
   } else {
     appState.events = [];
@@ -407,6 +438,7 @@ async function enterApplication(user, isBootstrap, suppressPreloader = false) {
     appState.classes = ensureDefaultClasses([]);
     appState.holidays = [];
     appState.hasRenderedData = false;
+    delete document.documentElement.dataset.appReady;
   }
 
   const useBootPreloader = !hasCache && isBootstrap && !suppressPreloader;
@@ -423,22 +455,51 @@ async function enterApplication(user, isBootstrap, suppressPreloader = false) {
   }
 }
 
+const BOOT_PRELOADER_THRESHOLD_MS = 380;
+let bootPreloaderDelayTimer = null;
+let bootPreloaderFadeTimer = null;
 let welcomeHideTimer = null;
 
 function showBootPreloader() {
   const el = document.getElementById('ngsBootPreloader');
   if (!el) return;
-  el.classList.remove('is-fading-out', 'hidden');
+  if (bootPreloaderFadeTimer) {
+    clearTimeout(bootPreloaderFadeTimer);
+    bootPreloaderFadeTimer = null;
+  }
+  if (!el.classList.contains('hidden')) {
+    el.classList.remove('is-fading-out');
+    return;
+  }
+  if (bootPreloaderDelayTimer) return;
+  bootPreloaderDelayTimer = setTimeout(() => {
+    bootPreloaderDelayTimer = null;
+    if (!appState.hasRenderedData) {
+      el.classList.remove('is-fading-out', 'hidden');
+    }
+  }, BOOT_PRELOADER_THRESHOLD_MS);
 }
 
 function hideBootPreloader() {
+  if (bootPreloaderDelayTimer) {
+    clearTimeout(bootPreloaderDelayTimer);
+    bootPreloaderDelayTimer = null;
+  }
   const el = document.getElementById('ngsBootPreloader');
   if (!el || el.classList.contains('hidden')) return;
   el.classList.add('is-fading-out');
-  setTimeout(() => {
+  bootPreloaderFadeTimer = setTimeout(() => {
     el.classList.add('hidden');
     el.classList.remove('is-fading-out');
+    bootPreloaderFadeTimer = null;
   }, 360);
+}
+
+function setDashboardShimmer(enabled) {
+  const targets = document.querySelectorAll('.kpi-card, .cal-month-grid, .cal-mobile-list, .data-table tbody');
+  targets.forEach((node) => {
+    node.classList.toggle('is-syncing-shimmer', Boolean(enabled));
+  });
 }
 
 function formatWelcomeGreeting(fullName) {
@@ -540,6 +601,7 @@ function showLoginScreen(message) {
   appState.users = [];
   appState.classes = [];
   appState.hasRenderedData = false;
+  delete document.documentElement.dataset.appReady;
   clearSavedRoute();
 
   document.getElementById('appShell').classList.add('hidden');
@@ -788,9 +850,13 @@ function updateReportsCounter() {
 async function refreshWorkspaceData(notify = false, silent = false) {
   if (!appState.user || appState.syncInFlight) return;
   appState.syncInFlight = true;
+  const useShimmer = appState.hasRenderedData && !silent;
+  if (useShimmer) {
+    setDashboardShimmer(true);
+  }
 
   try {
-    const res = await getInitialData({ silentLoader: silent && appState.hasRenderedData });
+    const res = await getInitialData({ silentLoader: silent || appState.hasRenderedData });
     appState.lastSyncAt = Date.now();
     const data = res.data || {};
     const freshUser = data.user || appState.user;
@@ -832,6 +898,7 @@ async function refreshWorkspaceData(notify = false, silent = false) {
 
     if (!appState.hasRenderedData || eventsChanged || usersChanged || classesChanged || holidaysChanged || userChanged) {
       appState.hasRenderedData = true;
+      document.documentElement.dataset.appReady = '1';
       renderWorkspaceViews();
     }
 
@@ -843,6 +910,9 @@ async function refreshWorkspaceData(notify = false, silent = false) {
       showToast(err.message || 'Не удалось загрузить данные.', 'error');
     }
   } finally {
+    if (useShimmer) {
+      setDashboardShimmer(false);
+    }
     appState.syncInFlight = false;
   }
 }

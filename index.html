@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>NEW GENERATION SCHOOL — Единая школьная платформа</title>
+  <title>NEW GENERATION SCHOOL — Единая школьная экосистема</title>
 
   <!-- PWA и мобильная готовность -->
   <link rel="manifest" href="manifest.json" />
@@ -13,6 +13,18 @@
   <meta name="apple-mobile-web-app-title" content="NGS Portal" />
   <link rel="apple-touch-icon" href="assets/icon.svg" />
   <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
+
+  <!-- Синхронная установка темы до загрузки CSS и отрисовки первого кадра -->
+  <script>
+    (function () {
+      try {
+        var savedTheme = localStorage.getItem('ngs_theme');
+        if (savedTheme === 'dark' || savedTheme === 'light') {
+          document.documentElement.setAttribute('data-theme', savedTheme);
+        }
+      } catch (e) {}
+    })();
+  </script>
 
   <!-- Шрифт Inter и стили -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -83,7 +95,7 @@
             </div>
           </div>
         </button>
-        <p class="brand-caption login-stagger-2">Добро пожаловать в единую экосистему</p>
+        <p class="brand-caption login-stagger-2">Единая школьная экосистема</p>
       </div>
 
       <div id="loginError" class="form-error hidden" role="alert">
@@ -179,7 +191,7 @@
             </div>
           </div>
         </button>
-        <p class="brand-caption sidebar-caption">Единая школьная платформа</p>
+        <p class="brand-caption sidebar-caption">Единая школьная экосистема</p>
 
         <div class="sidebar-search">
           <div class="input-icon-wrap">

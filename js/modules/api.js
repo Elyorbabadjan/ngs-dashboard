@@ -69,7 +69,9 @@ export function clearAllLocalCaches() {
   }
 }
 
+const PRELOADER_DELAY_MS = 380;
 let activeRequestsCount = 0;
+let loaderDelayTimer = null;
 let loaderFadeTimer = null;
 let unauthorizedHandler = null;
 
@@ -94,21 +96,41 @@ function toggleGlobalLoader(isLoading) {
   const loaderEl = document.getElementById('ngsBootPreloader');
   if (!loaderEl) return;
 
+  const isDashboardReady = document.documentElement.dataset.appReady === '1';
+
   if (activeRequestsCount > 0) {
+    if (isDashboardReady) return;
     if (loaderFadeTimer) {
       clearTimeout(loaderFadeTimer);
       loaderFadeTimer = null;
     }
-    loaderEl.classList.remove('is-fading-out', 'hidden');
-  } else if (!loaderEl.classList.contains('hidden')) {
-    loaderEl.classList.add('is-fading-out');
-    loaderFadeTimer = setTimeout(() => {
-      if (activeRequestsCount === 0) {
-        loaderEl.classList.add('hidden');
-        loaderEl.classList.remove('is-fading-out');
-      }
-      loaderFadeTimer = null;
-    }, 400);
+    if (!loaderEl.classList.contains('hidden')) {
+      loaderEl.classList.remove('is-fading-out');
+      return;
+    }
+    if (!loaderDelayTimer) {
+      loaderDelayTimer = setTimeout(() => {
+        loaderDelayTimer = null;
+        if (activeRequestsCount > 0 && document.documentElement.dataset.appReady !== '1') {
+          loaderEl.classList.remove('is-fading-out', 'hidden');
+        }
+      }, PRELOADER_DELAY_MS);
+    }
+  } else {
+    if (loaderDelayTimer) {
+      clearTimeout(loaderDelayTimer);
+      loaderDelayTimer = null;
+    }
+    if (!loaderEl.classList.contains('hidden')) {
+      loaderEl.classList.add('is-fading-out');
+      loaderFadeTimer = setTimeout(() => {
+        if (activeRequestsCount === 0) {
+          loaderEl.classList.add('hidden');
+          loaderEl.classList.remove('is-fading-out');
+        }
+        loaderFadeTimer = null;
+      }, 400);
+    }
   }
 }
 

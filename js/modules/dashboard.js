@@ -451,7 +451,7 @@ function renderOverviewTab() {
   const donePercent = total > 0 ? Math.round((doneCount / total) * 100) : 0;
 
   const { lastName, firstMiddle } = splitFullName(state.currentUser?.full_name || '');
-  const greetingText = `Здравствуйте! ${firstMiddle || lastName}!`;
+  const greetingText = `Здравствуйте! ${firstMiddle || lastName}`;
   const departments = Array.from(
     new Set(events.map((ev) => String(ev.department || '').trim()).filter(Boolean))
   ).sort();

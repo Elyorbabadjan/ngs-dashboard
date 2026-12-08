@@ -1199,6 +1199,8 @@ button, input, select, textarea {
   align-items: center;
   justify-content: center;
   padding: 16px;
+  opacity: 1;
+  transition: opacity 0.32s ease;
 }
 .modal-dialog {
   width: 100%;
@@ -1209,6 +1211,15 @@ button, input, select, textarea {
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-lg);
   padding: 24px;
+  transition: opacity 0.32s ease, transform 0.32s ease;
+}
+.modal-backdrop.is-closing-smooth {
+  opacity: 0;
+  pointer-events: none;
+}
+.modal-backdrop.is-closing-smooth .modal-dialog {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.98);
 }
 .sheet-handle {
   display: none;
@@ -3679,31 +3690,37 @@ html.theme-collapsing::view-transition-new(root) { z-index: 1; }
 /* Мягкий пульсирующий акцент (ripple hint) для ключевых кнопок фильтров и сворачивания */
 @keyframes hint-ripple {
   0% {
-    opacity: 0.55;
+    opacity: 0.78;
     transform: scale(1);
   }
   70% {
     opacity: 0;
-    transform: scale(1.06, 1.18);
+    transform: scale(1.08, 1.26);
   }
   100% {
     opacity: 0;
-    transform: scale(1.06, 1.18);
+    transform: scale(1.08, 1.26);
   }
 }
 .hint-pulse-btn:not(.active) {
   position: relative;
-  border-color: rgba(15, 23, 42, 0.22);
-  background-color: rgba(15, 23, 42, 0.03);
+  border-color: rgba(79, 70, 229, 0.42);
+  background-color: rgba(79, 70, 229, 0.08);
+  color: #3730A3;
+}
+.hint-pulse-btn:not(.active):hover {
+  border-color: rgba(79, 70, 229, 0.65);
+  background-color: rgba(79, 70, 229, 0.13);
 }
 .hint-pulse-btn:not(.active)::after {
   content: '';
   position: absolute;
-  inset: -1px;
+  inset: -2px;
   border-radius: inherit;
-  border: 1.5px solid rgba(15, 23, 42, 0.18);
+  border: 2px solid rgba(79, 70, 229, 0.48);
+  box-shadow: 0 0 0 2px rgba(79, 70, 229, 0.14);
   pointer-events: none;
-  animation: hint-ripple 2.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  animation: hint-ripple 2.3s cubic-bezier(0.16, 1, 0.3, 1) infinite;
 }
 .hint-pulse-btn.active::after,
 .hint-pulse-btn:hover::after {
@@ -3711,9 +3728,41 @@ html.theme-collapsing::view-transition-new(root) { z-index: 1; }
   opacity: 0;
 }
 [data-theme="dark"] .hint-pulse-btn:not(.active) {
-  border-color: rgba(148, 163, 184, 0.32);
-  background-color: rgba(148, 163, 184, 0.07);
+  border-color: rgba(129, 140, 248, 0.52);
+  background-color: rgba(99, 102, 241, 0.16);
+  color: #C7D2FE;
+}
+[data-theme="dark"] .hint-pulse-btn:not(.active):hover {
+  border-color: rgba(165, 180, 252, 0.72);
+  background-color: rgba(99, 102, 241, 0.24);
 }
 [data-theme="dark"] .hint-pulse-btn:not(.active)::after {
-  border-color: rgba(148, 163, 184, 0.25);
+  border-color: rgba(129, 140, 248, 0.56);
+  box-shadow: 0 0 12px rgba(99, 102, 241, 0.28);
+}
+
+/* Мягкие skeleton-переливы (shimmer) при локальной синхронизации внутри открытого дашборда */
+@keyframes ngs-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+.is-syncing-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+.is-syncing-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.45) 50%, transparent 100%);
+  animation: ngs-shimmer 1.15s ease-in-out infinite;
+  z-index: 3;
+}
+[data-theme="dark"] .is-syncing-shimmer::after {
+  background: linear-gradient(90deg, transparent 0%, rgba(148, 163, 184, 0.12) 50%, transparent 100%);
 }

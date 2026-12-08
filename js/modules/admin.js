@@ -499,7 +499,7 @@ function bindModal(modalId, formId, submitHandler) {
 function openModal(modalId) {
   const modal = document.getElementById(modalId);
   if (modal) {
-    modal.classList.remove('hidden');
+    modal.classList.remove('is-closing-smooth', 'hidden');
     initCustomDropdowns(modal);
     initCustomDatepickers(modal);
   }
@@ -507,7 +507,10 @@ function openModal(modalId) {
 
 function closeModal(modalId) {
   const modal = document.getElementById(modalId);
-  if (modal) modal.classList.add('hidden');
+  if (modal) {
+    modal.classList.remove('is-closing-smooth');
+    modal.classList.add('hidden');
+  }
 }
 
 export function renderAdminPanels(events, users, classes = [], activeRole = 'admin') {
