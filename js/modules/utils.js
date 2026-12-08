@@ -147,13 +147,20 @@ export function getStatusBadgeInfo(status, overdue = false) {
  * @param {string} role
  * @returns {string}
  */
+export const DIRECTIONS = [
+  'Школьные мероприятия',
+  'Мероприятия с классом',
+  'Проектная работа'
+];
+
 export function getRoleLabel(role) {
   const map = {
-    admin: 'Администратор',
+    admin: 'Админ',
     director: 'Директор',
+    org_admin: 'Замдиректора (орг.)',
+    teacher: 'Учитель',
     monitor: 'Мониторинг',
     monitoring: 'Мониторинг',
-    teacher: 'Учитель',
     zavuch: 'Завуч',
     accountant: 'Бухгалтер'
   };

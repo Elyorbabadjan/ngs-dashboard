@@ -19,16 +19,20 @@ const CONFIG = {
   MAX_PHOTO_COUNT: 10,
   MAX_PHOTO_BYTES: 2 * 1024 * 1024,
   ALLOWED_PHOTO_MIMES: ['image/jpeg', 'image/png', 'image/webp'],
-  REPORTS_ROOT_SUBFOLDER: 'Отчёты_NGS_2026_2027',
-  ALLOWED_ROLES: ['teacher', 'monitor', 'monitoring', 'admin', 'director', 'zavuch', 'accountant'],
-  PRIVILEGED_ROLES: ['admin', 'director', 'monitor', 'monitoring', 'zavuch', 'accountant'],
-  ALLOWED_USER_STATUSES: ['Active', 'Blocked', 'Archived']
+  REPORTS_ROOT_SUBFOLDER: 'NGS_Photo_Reports',
+  ALLOWED_ROLES: ['admin', 'director', 'org_admin', 'teacher', 'monitor', 'monitoring', 'zavuch', 'accountant'],
+  PRIVILEGED_ROLES: ['admin', 'director', 'org_admin', 'monitor', 'monitoring', 'zavuch', 'accountant'],
+  ALLOWED_USER_STATUSES: ['Active', 'Blocked', 'Archived'],
+  ALLOWED_CLASS_STAGES: ['Младшая школа', 'Старшая школа']
 };
 
 const PROP_KEYS = {
   SPREADSHEET_ID: 'SPREADSHEET_ID',
   ROOT_DRIVE_FOLDER_ID: 'ROOT_DRIVE_FOLDER_ID',
   REPORTS_FOLDER_ID: 'REPORTS_FOLDER_ID',
+  DIR_FOLDER_SCHOOL: 'DIR_FOLDER_SCHOOL',
+  DIR_FOLDER_CLASS: 'DIR_FOLDER_CLASS',
+  DIR_FOLDER_PROJECT: 'DIR_FOLDER_PROJECT',
   SALT: 'SALT'
 };
 
@@ -37,7 +41,8 @@ const SHEETS = {
   SESSIONS: 'Sessions',
   EVENTS_PLAN: 'Events_Plan',
   PHOTO_REPORTS: 'Photo_Reports',
-  AUDIT_LOG: 'Audit_Log'
+  AUDIT_LOG: 'Audit_Log',
+  CLASSES: 'Classes'
 };
 
 const HIDDEN_SHEETS = [SHEETS.SESSIONS, SHEETS.AUDIT_LOG];
@@ -61,6 +66,9 @@ const SHEET_HEADERS = {
   ],
   [SHEETS.AUDIT_LOG]: [
     'Timestamp', 'User_ID', 'Role', 'Action', 'Details'
+  ],
+  [SHEETS.CLASSES]: [
+    'Class_ID', 'Name', 'Stage'
   ]
 };
 
@@ -147,6 +155,12 @@ function doPost(e) {
         return jsonResponse(handleDeleteEvent(payload));
       case 'uploadPhotoReport':
         return jsonResponse(handleUploadPhotoReport(payload));
+      case 'getClasses':
+        return jsonResponse(handleGetClasses(payload));
+      case 'addClass':
+        return jsonResponse(handleAddClass(payload));
+      case 'deleteClass':
+        return jsonResponse(handleDeleteClass(payload));
       default:
         return jsonResponse({ ok: false, code: 400, error: 'Неизвестное действие.' });
     }
@@ -318,25 +332,27 @@ function handleGetBootstrapData(payload) {
   const userRoles = parseRoles(user.Roles);
   const ss = getCoreSpreadsheet();
 
-  // Мероприятия: admin / monitor / monitoring / director видят всё, teacher — только свои
+  // Мероприятия: admin / director / org_admin / monitor / monitoring видят всё, teacher — только свои
   const eventsSheet = getSheetOrThrow(ss, SHEETS.EVENTS_PLAN);
   const allEventRecords = getAllRecords(eventsSheet);
   const canViewAllEvents = userRoles.some(function (r) {
-    return ['admin', 'monitor', 'monitoring', 'director'].indexOf(r) !== -1;
+    return ['admin', 'director', 'org_admin', 'monitor', 'monitoring'].indexOf(r) !== -1;
   });
 
   const currentUserId = String(user.User_ID).trim();
-  const visibleEvents = (canViewAllEvents
+  const baseEvents = (canViewAllEvents
     ? allEventRecords
     : allEventRecords.filter(function (ev) {
         return String(ev.Responsible_ID || '').trim() === currentUserId;
       })
   ).map(formatEventRecord);
 
-  // Список сотрудников: только для admin / monitor / monitoring / director (без секретных полей)
+  const visibleEvents = attachPhotoReportsToEvents(ss, baseEvents);
+
+  // Список сотрудников: для admin / director / org_admin / monitor / monitoring (без секретных полей)
   let visibleUsers = [];
   const canViewUsers = userRoles.some(function (r) {
-    return ['admin', 'monitor', 'monitoring', 'director'].indexOf(r) !== -1;
+    return ['admin', 'director', 'org_admin', 'monitor', 'monitoring'].indexOf(r) !== -1;
   });
 
   if (canViewUsers) {
@@ -354,6 +370,10 @@ function handleGetBootstrapData(payload) {
     });
   }
 
+  // Справочник классов (без списка учеников)
+  const classesSheet = ensureSingleSheet(ss, SHEETS.CLASSES);
+  const visibleClasses = getAllRecords(classesSheet).map(formatClassRecord);
+
   return {
     ok: true,
     code: 200,
@@ -361,7 +381,8 @@ function handleGetBootstrapData(payload) {
       expires_at: authResult.session.Expires_At,
       user: formatPublicUser(user),
       events: visibleEvents,
-      users: visibleUsers
+      users: visibleUsers,
+      classes: visibleClasses
     }
   };
 }
@@ -789,7 +810,7 @@ function handleResetUserPin(payload) {
  * @returns {Object}
  */
 function handleGetEvents(payload) {
-  const allowedRoles = ['admin', 'monitor', 'monitoring', 'director', 'teacher'];
+  const allowedRoles = ['admin', 'director', 'org_admin', 'monitor', 'monitoring', 'teacher'];
   const auth = requireAuthorizedUser(payload, allowedRoles, 'getEvents');
   if (!auth.ok) {
     return auth;
@@ -800,7 +821,7 @@ function handleGetEvents(payload) {
   const records = getAllRecords(eventsSheet);
 
   const canViewAll = auth.roles.some(function (r) {
-    return ['admin', 'monitor', 'monitoring', 'director'].indexOf(r) !== -1;
+    return ['admin', 'director', 'org_admin', 'monitor', 'monitoring'].indexOf(r) !== -1;
   });
 
   const currentUserId = String(auth.user.User_ID).trim();
@@ -810,7 +831,7 @@ function handleGetEvents(payload) {
         return String(ev.Responsible_ID || '').trim() === currentUserId;
       });
 
-  const events = filtered.map(formatEventRecord);
+  const events = attachPhotoReportsToEvents(ss, filtered.map(formatEventRecord));
   return { ok: true, code: 200, data: { events: events } };
 }
 
@@ -820,7 +841,7 @@ function handleGetEvents(payload) {
  * @returns {Object}
  */
 function handleAddEvent(payload) {
-  const auth = requireAuthorizedUser(payload, ['admin'], 'addEvent');
+  const auth = requireAuthorizedUser(payload, ['admin', 'org_admin'], 'addEvent');
   if (!auth.ok) {
     return auth;
   }
@@ -868,7 +889,7 @@ function handleAddEvent(payload) {
  * @returns {Object}
  */
 function handleBulkAddEvents(payload) {
-  const auth = requireAuthorizedUser(payload, ['admin'], 'bulkAddEvents');
+  const auth = requireAuthorizedUser(payload, ['admin', 'org_admin'], 'bulkAddEvents');
   if (!auth.ok) {
     return auth;
   }
@@ -938,7 +959,7 @@ function handleBulkAddEvents(payload) {
  * @returns {Object}
  */
 function handleUpdateEvent(payload) {
-  const auth = requireAuthorizedUser(payload, ['admin'], 'updateEvent');
+  const auth = requireAuthorizedUser(payload, ['admin', 'org_admin'], 'updateEvent');
   if (!auth.ok) {
     return auth;
   }
@@ -1033,7 +1054,7 @@ function handleUpdateEvent(payload) {
  * @returns {Object}
  */
 function handleDeleteEvent(payload) {
-  const auth = requireAuthorizedUser(payload, ['admin'], 'deleteEvent');
+  const auth = requireAuthorizedUser(payload, ['admin', 'org_admin'], 'deleteEvent');
   if (!auth.ok) {
     return auth;
   }
@@ -1181,27 +1202,29 @@ function handleUploadPhotoReport(payload) {
       };
     }
 
-    // Создаём иерархию папок: Отчёты_NGS_2026_2027 / Кафедра / ФИО_Учителя / ГГГГ-ММ-ДД_EventID
-    // ID корневой папки отчётов кэшируется в PropertiesService, подпапки — в CacheService
+    // Плоская структура NGS_Photo_Reports: только 3 папки по направлениям (ID кэшируются в PropertiesService)
     const reportsRoot = getOrCreateReportsRootFolder(rootFolderId);
-    const deptName = sanitizeFolderName(String(ev.Department || auth.user.Department || 'Общая'));
-    const deptFolder = getOrCreateSubfolder(reportsRoot, deptName);
-    const teacherName = sanitizeFolderName(String(auth.user.Full_Name || currentUserId));
-    const teacherFolder = getOrCreateSubfolder(deptFolder, teacherName);
+    const targetFolder = resolveDirectionFolder(reportsRoot, ev.Category);
     const datePrefix = formatCellDate(ev.Date) || Utilities.formatDate(new Date(), CONFIG.TIMEZONE, 'yyyy-MM-dd');
-    const eventFolder = getOrCreateSubfolder(teacherFolder, sanitizeFolderName(datePrefix + '_' + eventId));
+    const teacherLastName = String(auth.user.Full_Name || currentUserId).trim().split(/\s+/)[0] || currentUserId;
+    const classLabel = extractClassLabelForFilename(ev);
 
     const savedFileIds = [];
     const savedFileUrls = [];
-    preparedBlobs.forEach(function (blob) {
-      const file = eventFolder.createFile(blob);
+    const downloadUrls = [];
+    preparedBlobs.forEach(function (blob, index) {
+      const fileName = buildPhotoFileName(datePrefix, classLabel, ev.Short_Title, teacherLastName, index + 1);
+      blob.setName(fileName);
+      const file = targetFolder.createFile(blob);
       try {
         file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
       } catch (shareErr) {
         Logger.log('Предупреждение setSharing для ' + file.getId() + ': ' + shareErr.message);
       }
-      savedFileIds.push(file.getId());
-      savedFileUrls.push('https://lh3.googleusercontent.com/d/' + file.getId() + '=w1200');
+      const fId = file.getId();
+      savedFileIds.push(fId);
+      savedFileUrls.push('https://lh3.googleusercontent.com/d/' + fId + '=w1200');
+      downloadUrls.push('https://drive.google.com/uc?export=download&id=' + fId);
     });
 
     const reportsSheet = getSheetOrThrow(ss, SHEETS.PHOTO_REPORTS);
@@ -1219,7 +1242,7 @@ function handleUploadPhotoReport(payload) {
       eventId,
       currentUserId,
       nowTs,
-      eventFolder.getId(),
+      targetFolder.getId(),
       JSON.stringify(savedFileIds),
       note,
       'На проверке',
@@ -1246,9 +1269,10 @@ function handleUploadPhotoReport(payload) {
         report_id: reportId,
         event_id: eventId,
         status: 'На проверке',
-        folder_id: eventFolder.getId(),
+        folder_id: targetFolder.getId(),
         file_ids: savedFileIds,
-        file_urls: savedFileUrls
+        file_urls: savedFileUrls,
+        download_urls: downloadUrls
       }
     };
   } finally {
@@ -2089,4 +2113,267 @@ function formatCellDate(value) {
     return Utilities.formatDate(value, CONFIG.TIMEZONE, 'yyyy-MM-dd');
   }
   return String(value).trim();
+}
+
+// === Справочник классов (Classes) ===
+
+/**
+ * Возвращает список классов и звеньев (без списка учеников).
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleGetClasses(payload) {
+  const auth = requireAuthorizedUser(payload, CONFIG.ALLOWED_ROLES, 'getClasses');
+  if (!auth.ok) {
+    return auth;
+  }
+  const ss = getCoreSpreadsheet();
+  const sheet = ensureSingleSheet(ss, SHEETS.CLASSES);
+  const classes = getAllRecords(sheet).map(formatClassRecord);
+  return { ok: true, code: 200, data: { classes: classes } };
+}
+
+/**
+ * Добавляет класс в справочник Classes (только admin).
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleAddClass(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'addClass');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const name = String(payload.name || '').trim();
+  const stage = String(payload.stage || '').trim();
+  if (!name || !stage) {
+    return { ok: false, code: 400, error: 'Укажите название класса и звено.' };
+  }
+  if (CONFIG.ALLOWED_CLASS_STAGES.indexOf(stage) === -1) {
+    return { ok: false, code: 400, error: 'Допустимые звенья: Младшая школа, Старшая школа.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+  try {
+    const ss = getCoreSpreadsheet();
+    const sheet = ensureSingleSheet(ss, SHEETS.CLASSES);
+    const existing = findRecordByField(sheet, 'Name', name, true);
+    if (existing) {
+      return { ok: false, code: 409, error: 'Класс "' + name + '" уже существует.' };
+    }
+
+    const allClasses = getAllRecords(sheet);
+    const classId = generateNextPrefixedId(allClasses, 'Class_ID', 'CLS-', 3);
+    appendRowSafe(sheet, [classId, name, stage]);
+
+    writeAuditLog(
+      ss,
+      String(auth.user.User_ID),
+      'admin',
+      'CLASS_CREATE',
+      'Добавлен класс ' + classId + ': ' + name + ' (' + stage + ')'
+    );
+
+    return {
+      ok: true,
+      code: 201,
+      data: { class_item: { class_id: classId, name: name, stage: stage } }
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Удаляет класс из справочника Classes по Class_ID (только admin).
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleDeleteClass(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'deleteClass');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const classId = String(payload.class_id || payload.id || '').trim();
+  if (!classId) {
+    return { ok: false, code: 400, error: 'Укажите class_id.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+  try {
+    const ss = getCoreSpreadsheet();
+    const sheet = ensureSingleSheet(ss, SHEETS.CLASSES);
+    const deleted = deleteRecordById(sheet, 'Class_ID', classId);
+    if (!deleted) {
+      return { ok: false, code: 404, error: 'Класс не найден.' };
+    }
+
+    writeAuditLog(ss, String(auth.user.User_ID), 'admin', 'CLASS_DELETE', 'Удалён класс ' + classId);
+    return { ok: true, code: 200, data: { class_id: classId, deleted: true } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Гарантирует наличие листа и строки заголовков.
+ * @param {GoogleAppsScript.Spreadsheet.Spreadsheet} ss
+ * @param {string} sheetName
+ * @returns {GoogleAppsScript.Spreadsheet.Sheet}
+ */
+function ensureSingleSheet(ss, sheetName) {
+  let sheet = ss.getSheetByName(sheetName);
+  if (!sheet) {
+    sheet = ss.insertSheet(sheetName);
+  }
+  const headers = SHEET_HEADERS[sheetName];
+  if (headers && sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+/**
+ * Форматирует запись класса для ответа API.
+ * @param {Object} cls
+ * @returns {Object}
+ */
+function formatClassRecord(cls) {
+  return {
+    class_id: String(cls.Class_ID || ''),
+    name: String(cls.Name || ''),
+    stage: String(cls.Stage || '')
+  };
+}
+
+// === Хелперы плоских папок Drive и привязки фотоотчётов ===
+
+/**
+ * Обогащает мероприятия последними загруженными File_ID и ссылками из Photo_Reports.
+ * @param {GoogleAppsScript.Spreadsheet.Spreadsheet} ss
+ * @param {Array<Object>} events
+ * @returns {Array<Object>}
+ */
+function attachPhotoReportsToEvents(ss, events) {
+  const reportsSheet = ss.getSheetByName(SHEETS.PHOTO_REPORTS);
+  if (!reportsSheet || reportsSheet.getLastRow() < 2) {
+    return events;
+  }
+
+  const reports = getAllRecords(reportsSheet);
+  const latestByEvent = {};
+  reports.forEach(function (rep) {
+    const evId = String(rep.Event_ID || '').trim();
+    if (!evId) return;
+    latestByEvent[evId] = rep;
+  });
+
+  return events.map(function (ev) {
+    const rep = latestByEvent[ev.event_id];
+    if (!rep) {
+      return ev;
+    }
+    let fileIds = [];
+    try {
+      const parsed = JSON.parse(String(rep.File_IDs_JSON || '[]'));
+      if (Array.isArray(parsed)) {
+        fileIds = parsed.map(String).filter(Boolean);
+      }
+    } catch (e) {
+      fileIds = [];
+    }
+    ev.file_ids = fileIds;
+    ev.file_urls = fileIds.map(function (id) {
+      return 'https://lh3.googleusercontent.com/d/' + id + '=w1200';
+    });
+    ev.download_urls = fileIds.map(function (id) {
+      return 'https://drive.google.com/uc?export=download&id=' + id;
+    });
+    ev.report_note = String(rep.Teacher_Note || '');
+    return ev;
+  });
+}
+
+/**
+ * Возвращает одну из 3 плоских папок направлений внутри NGS_Photo_Reports,
+ * кэшируя её ID в PropertiesService.getScriptProperties().
+ * @param {GoogleAppsScript.Drive.Folder} reportsRoot
+ * @param {string} category
+ * @returns {GoogleAppsScript.Drive.Folder}
+ */
+function resolveDirectionFolder(reportsRoot, category) {
+  const catLow = String(category || '').trim().toLowerCase();
+  let folderName = '01_Школьные_мероприятия';
+  let propKey = PROP_KEYS.DIR_FOLDER_SCHOOL;
+
+  if (catLow === 'мероприятия с классом' || catLow === 'кафедры') {
+    folderName = '02_Мероприятия_с_классом';
+    propKey = PROP_KEYS.DIR_FOLDER_CLASS;
+  } else if (catLow === 'проектная работа' || catLow === 'проектные работы') {
+    folderName = '03_Проектная_работа';
+    propKey = PROP_KEYS.DIR_FOLDER_PROJECT;
+  }
+
+  const props = PropertiesService.getScriptProperties();
+  const cachedId = props.getProperty(propKey);
+  if (cachedId) {
+    try {
+      const existing = DriveApp.getFolderById(cachedId);
+      if (!existing.isTrashed()) {
+        return existing;
+      }
+    } catch (e) {
+      // Пересоздадим папку ниже
+    }
+  }
+
+  const folder = getOrCreateSubfolder(reportsRoot, folderName);
+  props.setProperty(propKey, folder.getId());
+  return folder;
+}
+
+/**
+ * Извлекает обозначение класса, если оно указано в Stage или Department.
+ * @param {Object} ev
+ * @returns {string}
+ */
+function extractClassLabelForFilename(ev) {
+  const stage = String(ev.Stage || '').trim();
+  const dept = String(ev.Department || '').trim();
+  if (/\d/.test(stage)) return stage;
+  if (/\d/.test(dept)) return dept;
+  return '';
+}
+
+/**
+ * Формирует имя файла: YYYY-MM-DD_[Класс-если-есть]_[Название-мероприятия]_[Фамилия-учителя]_01.jpg
+ * @param {string} datePrefix
+ * @param {string} classLabel
+ * @param {string} title
+ * @param {string} teacherLastName
+ * @param {number} index
+ * @returns {string}
+ */
+function buildPhotoFileName(datePrefix, classLabel, title, teacherLastName, index) {
+  const cleanPart = function (val, maxLen) {
+    return String(val || '')
+      .replace(/[\\/:*?"<>|«»]/g, '')
+      .replace(/\s+/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_|_$/g, '')
+      .slice(0, maxLen);
+  };
+
+  const parts = [datePrefix];
+  const cleanClass = cleanPart(classLabel, 15);
+  if (cleanClass) parts.push(cleanClass);
+  parts.push(cleanPart(title, 40) || 'Мероприятие');
+  parts.push(cleanPart(teacherLastName, 25) || 'Учитель');
+  parts.push(padNumber(index, 2));
+
+  return parts.join('_') + '.jpg';
 }

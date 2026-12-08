@@ -1,11 +1,12 @@
 /**
  * Модуль «Обзор и календарь», «План таблицей» (для не-админов) и «Фотоотчёты».
- * Дизайн: чистый светлый SaaS (DESIGN.md), табличные цифры, SVG-индикаторы KPI,
- * блок внимания (#F97316), недельный/месячный календарь и загрузка фотоотчётов.
+ * Mobile-First (< 768px): 3 плашки направлений, одноколоночная лента по датам,
+ * Optimistic UI, галерея фотоотчёта с прямым скачиванием.
  */
 
 import { apiRequest, getLocalCache, setLocalCache } from './api.js';
 import {
+  DIRECTIONS,
   escapeHtml,
   formatDateRu,
   isEventDone,
@@ -16,7 +17,6 @@ import {
   showToast
 } from './utils.js';
 
-const DIVISIONS = ['Кафедры', 'Проектные работы', 'Администрация'];
 const EVENTS_CACHE_PREFIX = 'ngs_cache_events_';
 const WEEKDAY_SHORT = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
 const WEEKDAY_FULL = [
@@ -93,6 +93,7 @@ export function initDashboardModule(refreshCallback) {
     mainEl.addEventListener('change', (e) => {
       if (e.target.id === 'filterCategory') {
         state.filters.category = e.target.value;
+        syncDirectionPillsUi();
         renderActiveDashboardSection();
       } else if (e.target.id === 'filterDepartment') {
         state.filters.department = e.target.value;
@@ -104,10 +105,22 @@ export function initDashboardModule(refreshCallback) {
     });
 
     mainEl.addEventListener('click', (e) => {
+      const pillBtn = e.target.closest('[data-direction-pill]');
+      if (pillBtn) {
+        const val = pillBtn.getAttribute('data-direction-pill');
+        state.filters.category = state.filters.category === val ? '' : val;
+        const catSelect = document.getElementById('filterCategory');
+        if (catSelect) catSelect.value = state.filters.category;
+        syncDirectionPillsUi();
+        renderActiveDashboardSection();
+        return;
+      }
+
       const calModeBtn = e.target.closest('[data-cal-mode]');
       if (calModeBtn) {
         state.calendarMode = calModeBtn.getAttribute('data-cal-mode');
         renderCalendarSection();
+        renderIcons();
         return;
       }
 
@@ -126,6 +139,17 @@ export function initDashboardModule(refreshCallback) {
       const detailTrigger = e.target.closest('[data-action="open-event-details"]');
       if (detailTrigger) {
         openEventDetailsModal(detailTrigger.getAttribute('data-event-id'));
+      }
+    });
+  }
+
+  // Перерисовка при переходе через мобильный брейкпоинт (768px)
+  const mq = window.matchMedia('(max-width: 767px)');
+  if (mq && typeof mq.addEventListener === 'function') {
+    mq.addEventListener('change', () => {
+      if (state.activeNav === 'overview') {
+        renderCalendarSection();
+        renderIcons();
       }
     });
   }
@@ -150,27 +174,37 @@ export function initDashboardModule(refreshCallback) {
     });
   }
 
-  const detailViewReportBtn = document.getElementById('detailViewReportBtn');
-  if (detailViewReportBtn) {
-    detailViewReportBtn.addEventListener('click', () => {
+  const detailDownloadAllBtn = document.getElementById('detailDownloadAllBtn');
+  if (detailDownloadAllBtn) {
+    detailDownloadAllBtn.addEventListener('click', () => {
       if (!state.detailEvent) return;
-      const urls = Array.isArray(state.detailEvent.file_urls) ? state.detailEvent.file_urls : [];
-      if (urls.length > 0) {
-        window.open(urls[0], '_blank', 'noopener');
-      } else {
-        showToast('Фотоотчёт сохранён в Google Drive (реестр Photo_Reports).', 'info');
+      const urls = getEventDownloadUrls(state.detailEvent);
+      if (urls.length === 0) {
+        showToast('Ссылки для скачивания появятся после синхронизации отчёта.', 'info');
+        return;
       }
+      urls.forEach((url, index) => {
+        setTimeout(() => {
+          const link = document.createElement('a');
+          link.href = url;
+          link.target = '_blank';
+          link.rel = 'noopener';
+          link.download = '';
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+        }, index * 250);
+      });
     });
   }
 
-  // Модалка загрузки фотоотчёта (включая удаление превью до отправки)
+  // Модалка загрузки фотоотчёта
   const photoModal = document.getElementById('photoUploadModal');
   if (photoModal) {
     photoModal.addEventListener('click', (e) => {
       const removeBtn = e.target.closest('[data-action="remove-photo"]');
       if (removeBtn) {
-        const idx = Number(removeBtn.getAttribute('data-photo-index'));
-        removeCompressedPhotoAt(idx);
+        removeCompressedPhotoAt(Number(removeBtn.getAttribute('data-photo-index')));
         return;
       }
       if (e.target === photoModal || e.target.closest('[data-close-modal="photoUploadModal"]')) {
@@ -190,10 +224,6 @@ export function initDashboardModule(refreshCallback) {
   }
 }
 
-/**
- * Позволяет сайдбару обновлять фильтры (поиск и кафедру) в реальном времени.
- * @param {{search?: string, department?: string}} patch
- */
 export function applyExternalFilters(patch) {
   if (patch.search !== undefined) {
     state.filters.search = String(patch.search || '').trim().toLowerCase();
@@ -208,9 +238,6 @@ export function getActiveDepartmentFilter() {
   return state.filters.department;
 }
 
-/**
- * Основной рендер вкладок дашборда (overview, table для не-админов, reports).
- */
 export function renderDashboard(events, activeRole, usersMap = {}, currentUser = null, activeNav = 'overview') {
   state.events = Array.isArray(events) ? events : [];
   state.activeRole = activeRole;
@@ -220,7 +247,7 @@ export function renderDashboard(events, activeRole, usersMap = {}, currentUser =
 
   if (activeNav === 'overview') {
     renderOverviewTab();
-  } else if (activeNav === 'table' && activeRole !== 'admin') {
+  } else if (activeNav === 'table' && !canEditPlansRole(activeRole)) {
     renderTableTab();
   } else if (activeNav === 'reports') {
     renderReportsTab();
@@ -231,12 +258,20 @@ export function renderDashboard(events, activeRole, usersMap = {}, currentUser =
 function renderActiveDashboardSection() {
   if (state.activeNav === 'overview') {
     renderCalendarSection();
-  } else if (state.activeNav === 'table' && state.activeRole !== 'admin') {
+  } else if (state.activeNav === 'table' && !canEditPlansRole(state.activeRole)) {
     renderTableBody();
   } else if (state.activeNav === 'reports') {
     renderReportsTab();
   }
   renderIcons();
+}
+
+function canEditPlansRole(role) {
+  return role === 'admin' || role === 'org_admin';
+}
+
+function isManagerRole(role) {
+  return ['admin', 'director', 'org_admin', 'monitor', 'monitoring'].includes(role);
 }
 
 // === Вкладка 1: «Обзор и календарь» ===
@@ -257,7 +292,7 @@ function renderOverviewTab() {
     new Set(events.map((ev) => String(ev.department || '').trim()).filter(Boolean))
   ).sort();
   const categories = Array.from(
-    new Set(DIVISIONS.concat(events.map((ev) => String(ev.category || '').trim()).filter(Boolean)))
+    new Set(DIRECTIONS.concat(events.map((ev) => String(ev.category || '').trim()).filter(Boolean)))
   );
   const statuses = Array.from(
     new Set(events.map((ev) => String(ev.status || 'Pending').trim()).filter(Boolean))
@@ -269,10 +304,17 @@ function renderOverviewTab() {
         <div class="meta-overline">${escapeHtml(greetingInfo.overline)}</div>
         <h1 class="greeting-title">${escapeHtml(greetingInfo.greeting)}</h1>
       </div>
-      <button type="button" class="btn btn-secondary btn-sm" data-action="refresh-data">
-        <i data-lucide="refresh-cw"></i>
-        <span>Обновить</span>
+    </div>
+
+    <div class="direction-pills" role="tablist" aria-label="Направления">
+      <button type="button" class="direction-pill ${state.filters.category === '' ? 'active' : ''}" data-direction-pill="">
+        Все направления
       </button>
+      ${DIRECTIONS.map((dir) => `
+        <button type="button" class="direction-pill ${state.filters.category === dir ? 'active' : ''}" data-direction-pill="${escapeHtml(dir)}">
+          ${escapeHtml(dir)}
+        </button>
+      `).join('')}
     </div>
 
     <div class="kpi-grid">
@@ -349,7 +391,7 @@ function renderOverviewTab() {
         <input id="filterSearch" type="text" class="input" placeholder="Поиск по названию, кафедре или учителю..." value="${escapeHtml(state.filters.search)}" />
       </div>
       <select id="filterCategory" class="select">
-        <option value="">Все разделы</option>
+        <option value="">Все направления</option>
         ${categories.map((c) => `<option value="${escapeHtml(c)}" ${state.filters.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
       </select>
       <select id="filterDepartment" class="select">
@@ -366,6 +408,12 @@ function renderOverviewTab() {
   `;
 
   renderCalendarSection();
+}
+
+function syncDirectionPillsUi() {
+  document.querySelectorAll('[data-direction-pill]').forEach((btn) => {
+    btn.classList.toggle('active', btn.getAttribute('data-direction-pill') === state.filters.category);
+  });
 }
 
 function buildGreetingInfo(totalTasks) {
@@ -414,9 +462,7 @@ function renderAttentionBlock(events) {
     return isEventOverdue(ev);
   });
 
-  if (urgentItems.length === 0) {
-    return '';
-  }
+  if (urgentItems.length === 0) return '';
 
   const shown = urgentItems.slice(0, 6);
   return `
@@ -445,6 +491,14 @@ function renderCalendarSection() {
   if (!target) return;
 
   const filteredEvents = getFilteredEvents();
+  const isMobile = window.matchMedia('(max-width: 767px)').matches;
+
+  // На телефонах (< 768px) вместо многоколоночного календаря отображаем чистую одноколоночную ленту по датам
+  if (isMobile) {
+    renderMobileFeed(target, filteredEvents);
+    return;
+  }
+
   const eventsByDate = groupEventsByDate(filteredEvents);
   const todayIso = toIsoDate(new Date());
   const periodTitle = state.calendarMode === 'week'
@@ -485,7 +539,82 @@ function renderCalendarSection() {
   `;
 }
 
-// === Вкладка 2: «План таблицей» (для учителей / монитора / директора) ===
+/**
+ * Одноколоночная мобильная лента карточек мероприятий, сгруппированная по датам (< 768px).
+ */
+function renderMobileFeed(target, filteredEvents) {
+  if (filteredEvents.length === 0) {
+    target.innerHTML = `
+      <div class="card empty-state">
+        <i data-lucide="calendar-off"></i>
+        <p>Мероприятия по выбранным фильтрам не найдены.</p>
+      </div>
+    `;
+    return;
+  }
+
+  const sorted = filteredEvents.slice().sort((a, b) => {
+    const da = String(a.date || '9999-99-99');
+    const db = String(b.date || '9999-99-99');
+    return da.localeCompare(db);
+  });
+
+  const groups = {};
+  sorted.forEach((ev) => {
+    const key = String(ev.date || '').trim() || 'Без даты';
+    if (!groups[key]) groups[key] = [];
+    groups[key].push(ev);
+  });
+
+  const groupsHtml = Object.keys(groups).map((dateKey) => {
+    const dateLabel = dateKey === 'Без даты' ? 'Без даты' : formatDateRu(dateKey);
+    const cardsHtml = groups[dateKey].map((ev) => {
+      const overdue = isEventOverdue(ev);
+      const badge = getStatusBadgeInfo(ev.status, overdue);
+      const statusKind = getStatusKind(ev);
+      const isDone = isEventDone(ev.status);
+      const statusLow = String(ev.status || '').trim().toLowerCase();
+      const hasReport = statusLow === 'на проверке' || isDone || (Array.isArray(ev.file_ids) && ev.file_ids.length > 0);
+      const showResp = isManagerRole(state.activeRole);
+      const metaParts = [ev.category, ev.department, ev.stage !== 'Общешкольная' ? ev.stage : ''];
+      if (showResp && ev.responsible_id) {
+        metaParts.push(resolveResponsibleName(ev.responsible_id));
+      }
+
+      return `
+        <div class="mobile-feed-card status-${statusKind}">
+          <div class="mobile-feed-head">
+            <div class="mobile-feed-title">${escapeHtml(ev.short_title)}</div>
+            <span class="badge ${badge.cls}">${escapeHtml(badge.label)}</span>
+          </div>
+          <div class="mobile-feed-meta">${escapeHtml(metaParts.filter(Boolean).join(' • '))}</div>
+          ${hasReport ? `
+            <button type="button" class="btn btn-secondary" style="width: 100%;" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
+              <i data-lucide="images"></i>
+              <span>Смотреть и скачать фото</span>
+            </button>
+          ` : `
+            <button type="button" class="btn btn-primary" style="width: 100%;" data-action="open-upload" data-event-id="${escapeHtml(ev.event_id)}">
+              <i data-lucide="camera"></i>
+              <span>Загрузить фотоотчёт</span>
+            </button>
+          `}
+        </div>
+      `;
+    }).join('');
+
+    return `
+      <div class="mobile-feed-group">
+        <div class="mobile-feed-date">${escapeHtml(dateLabel)}</div>
+        ${cardsHtml}
+      </div>
+    `;
+  }).join('');
+
+  target.innerHTML = `<div class="mobile-feed-list">${groupsHtml}</div>`;
+}
+
+// === Вкладка 2: «План таблицей» (для director / teacher) ===
 
 function renderTableTab() {
   const container = document.getElementById('tabTable');
@@ -495,7 +624,7 @@ function renderTableTab() {
     new Set(state.events.map((ev) => String(ev.department || '').trim()).filter(Boolean))
   ).sort();
   const categories = Array.from(
-    new Set(DIVISIONS.concat(state.events.map((ev) => String(ev.category || '').trim()).filter(Boolean)))
+    new Set(DIRECTIONS.concat(state.events.map((ev) => String(ev.category || '').trim()).filter(Boolean)))
   );
   const statuses = Array.from(
     new Set(state.events.map((ev) => String(ev.status || 'Pending').trim()).filter(Boolean))
@@ -505,12 +634,8 @@ function renderTableTab() {
     <div class="section-header">
       <div>
         <h1 class="greeting-title">План таблицей</h1>
-        <p class="section-subtitle">Полный список мероприятий с фильтрацией по параметрам</p>
+        <p class="section-subtitle">Полный список мероприятий с фильтрацией по направлениям и статусам</p>
       </div>
-      <button type="button" class="btn btn-secondary btn-sm" data-action="refresh-data">
-        <i data-lucide="refresh-cw"></i>
-        <span>Обновить</span>
-      </button>
     </div>
 
     <div class="filters-bar">
@@ -519,7 +644,7 @@ function renderTableTab() {
         <input id="filterSearch" type="text" class="input" placeholder="Поиск по названию или ответственному..." value="${escapeHtml(state.filters.search)}" />
       </div>
       <select id="filterCategory" class="select">
-        <option value="">Все разделы</option>
+        <option value="">Все направления</option>
         ${categories.map((c) => `<option value="${escapeHtml(c)}" ${state.filters.category === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
       </select>
       <select id="filterDepartment" class="select">
@@ -559,7 +684,7 @@ function renderTableBody() {
         <thead>
           <tr>
             <th>Мероприятие</th>
-            <th>Раздел / Кафедра</th>
+            <th>Направление / Кафедра</th>
             <th>Ответственный</th>
             <th>Срок</th>
             <th>Статус</th>
@@ -576,7 +701,7 @@ function renderTableBody() {
                   <div class="cell-title">${escapeHtml(ev.short_title)}</div>
                   <div class="cell-sub">${escapeHtml(ev.event_id)}</div>
                 </td>
-                <td data-label="Раздел / Кафедра">
+                <td data-label="Направление / Кафедра">
                   <div>${escapeHtml(ev.category || '—')}</div>
                   <div class="cell-sub">${escapeHtml(ev.department || '—')}</div>
                 </td>
@@ -605,7 +730,7 @@ function renderReportsTab() {
   const relevant = isManager
     ? filtered.filter((ev) => {
         const s = String(ev.status || '').trim().toLowerCase();
-        return s === 'на проверке' || isEventDone(ev.status);
+        return s === 'на проверке' || isEventDone(ev.status) || (Array.isArray(ev.file_ids) && ev.file_ids.length > 0);
       })
     : filtered;
 
@@ -613,12 +738,8 @@ function renderReportsTab() {
     <div class="section-header">
       <div>
         <h1 class="greeting-title">Фотоотчёты</h1>
-        <p class="section-subtitle">${isManager ? 'Отчёты, отправленные на проверку и подтверждённые' : 'Загрузка фотоотчётов по вашим мероприятиям'}</p>
+        <p class="section-subtitle">${isManager ? 'Просмотр и скачивание загруженных фотоотчётов' : 'Загрузка и скачивание ваших фотоотчётов'}</p>
       </div>
-      <button type="button" class="btn btn-secondary btn-sm" data-action="refresh-data">
-        <i data-lucide="refresh-cw"></i>
-        <span>Обновить</span>
-      </button>
     </div>
 
     ${relevant.length === 0 ? `
@@ -632,6 +753,8 @@ function renderReportsTab() {
           const badge = getStatusBadgeInfo(ev.status, isEventOverdue(ev));
           const isDone = isEventDone(ev.status);
           const isRejected = String(ev.status || '').toLowerCase() === 'отклонено';
+          const statusLow = String(ev.status || '').trim().toLowerCase();
+          const hasReport = statusLow === 'на проверке' || isDone || (Array.isArray(ev.file_ids) && ev.file_ids.length > 0);
 
           return `
             <div class="task-card">
@@ -650,12 +773,14 @@ function renderReportsTab() {
                 </div>
               ` : ''}
               <div class="row-actions">
-                <button type="button" class="btn btn-secondary btn-sm" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
-                  <i data-lucide="eye"></i>
-                  <span>Детали</span>
-                </button>
+                ${hasReport ? `
+                  <button type="button" class="btn btn-secondary btn-sm" style="flex: 1;" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
+                    <i data-lucide="images"></i>
+                    <span>Смотреть и скачать фото</span>
+                  </button>
+                ` : ''}
                 ${!isDone ? `
-                  <button type="button" class="btn btn-primary btn-sm" data-action="open-upload" data-event-id="${escapeHtml(ev.event_id)}">
+                  <button type="button" class="btn btn-primary btn-sm" style="flex: 1;" data-action="open-upload" data-event-id="${escapeHtml(ev.event_id)}">
                     <i data-lucide="camera"></i>
                     <span>Загрузить фото</span>
                   </button>
@@ -669,11 +794,7 @@ function renderReportsTab() {
   `;
 }
 
-// === Хелперы календаря и фильтрации ===
-
-function isManagerRole(role) {
-  return ['admin', 'monitor', 'monitoring', 'director'].includes(role);
-}
+// === Хелперы фильтрации и календарной сетки ===
 
 function getFilteredEvents() {
   return state.events.filter((ev) => {
@@ -693,6 +814,7 @@ function getFilteredEvents() {
         ev.short_title,
         ev.department,
         ev.category,
+        ev.stage,
         respName
       ].join(' ').toLowerCase();
       if (!haystack.includes(state.filters.search)) {
@@ -787,9 +909,6 @@ function renderCalendarEventCard(ev) {
   const showResp = isManagerRole(state.activeRole);
   const dept = ev.department || ev.category || '';
   const resp = showResp && ev.responsible_id ? resolveResponsibleName(ev.responsible_id) : '';
-  const isDone = isEventDone(ev.status);
-  const statusLow = String(ev.status || '').trim().toLowerCase();
-  const hasReport = statusLow === 'на проверке' || isDone;
 
   return `
     <div role="button" tabindex="0" class="cal-event-card status-${statusKind}" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
@@ -798,19 +917,6 @@ function renderCalendarEventCard(ev) {
         <span class="cal-status-dot status-${statusKind}"></span>
       </div>
       <div class="cal-event-meta">${escapeHtml([dept, resp].filter(Boolean).join(' • '))}</div>
-      <div class="cal-mobile-action">
-        ${!isDone ? `
-          <button type="button" class="btn btn-primary btn-sm" style="width: 100%;" data-action="open-upload" data-event-id="${escapeHtml(ev.event_id)}">
-            <i data-lucide="camera"></i>
-            <span>Загрузить фотоотчёт</span>
-          </button>
-        ` : hasReport ? `
-          <button type="button" class="btn btn-secondary btn-sm" style="width: 100%;" data-action="open-event-details" data-event-id="${escapeHtml(ev.event_id)}">
-            <i data-lucide="images"></i>
-            <span>Открыть отчёт</span>
-          </button>
-        ` : ''}
-      </div>
     </div>
   `;
 }
@@ -858,7 +964,17 @@ function getWeekPeriodLabel(anchor) {
   return `${mon.getDate()} ${MONTH_NAMES_GEN[mon.getMonth()]} — ${sat.getDate()} ${MONTH_NAMES_GEN[sat.getMonth()]} ${sat.getFullYear()}`;
 }
 
-// === Модальное окно деталей мероприятия ===
+// === Модальное окно деталей и галереи с прямым скачиванием фото ===
+
+function getEventDownloadUrls(ev) {
+  if (Array.isArray(ev.download_urls) && ev.download_urls.length > 0) {
+    return ev.download_urls;
+  }
+  if (Array.isArray(ev.file_ids) && ev.file_ids.length > 0) {
+    return ev.file_ids.map((id) => `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`);
+  }
+  return [];
+}
 
 function openEventDetailsModal(eventId) {
   const ev = state.events.find((item) => item.event_id === eventId);
@@ -868,10 +984,36 @@ function openEventDetailsModal(eventId) {
   const badge = getStatusBadgeInfo(ev.status, isEventOverdue(ev));
   const isDone = isEventDone(ev.status);
   const statusLow = String(ev.status || '').trim().toLowerCase();
-  const hasReport = statusLow === 'на проверке' || isDone;
+  const fileIds = Array.isArray(ev.file_ids) ? ev.file_ids : [];
+  const hasReport = statusLow === 'на проверке' || isDone || fileIds.length > 0;
 
   document.getElementById('detailEventTitle').textContent = ev.short_title || 'Мероприятие';
   document.getElementById('detailEventId').textContent = ev.event_id || '';
+
+  const galleryHtml = fileIds.length > 0
+    ? `
+      <div class="report-gallery">
+        ${fileIds.map((fileId, idx) => {
+          const thumbUrl = `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w400`;
+          const fullUrl = `https://lh3.googleusercontent.com/d/${encodeURIComponent(fileId)}=w1200`;
+          const downloadUrl = `https://drive.google.com/uc?export=download&id=${encodeURIComponent(fileId)}`;
+          return `
+            <div class="report-photo-card">
+              <a href="${fullUrl}" target="_blank" rel="noopener" title="Открыть крупно">
+                <img src="${thumbUrl}" alt="Фотоотчёт ${idx + 1}" class="report-photo-thumb" loading="lazy" />
+              </a>
+              <a href="${downloadUrl}" target="_blank" rel="noopener" download class="report-download-link">
+                <i data-lucide="download"></i>
+                <span>Скачать фото</span>
+              </a>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `
+    : (hasReport
+      ? '<div class="detail-report-box">Фотоотчёт загружен (статус: ' + escapeHtml(badge.label) + '). Ссылки обновятся через несколько секунд.</div>'
+      : '');
 
   const bodyEl = document.getElementById('detailEventBody');
   bodyEl.innerHTML = `
@@ -881,12 +1023,12 @@ function openEventDetailsModal(eventId) {
         <span class="detail-value"><span class="badge ${badge.cls}">${escapeHtml(badge.label)}</span></span>
       </div>
       <div class="detail-row">
-        <span class="detail-label">Раздел</span>
+        <span class="detail-label">Направление</span>
         <span class="detail-value">${escapeHtml(ev.category || '—')}</span>
       </div>
       <div class="detail-row">
-        <span class="detail-label">Кафедра</span>
-        <span class="detail-value">${escapeHtml(ev.department || '—')}</span>
+        <span class="detail-label">Кафедра / Класс</span>
+        <span class="detail-value">${escapeHtml(ev.department || '—')}${ev.stage && ev.stage !== 'Общешкольная' ? ' • ' + escapeHtml(ev.stage) : ''}</span>
       </div>
       <div class="detail-row">
         <span class="detail-label">Срок</span>
@@ -902,6 +1044,12 @@ function openEventDetailsModal(eventId) {
           <span class="detail-value">${escapeHtml(ev.full_description)}</span>
         </div>
       ` : ''}
+      ${ev.report_note ? `
+        <div class="detail-row">
+          <span class="detail-label">Комментарий учителя</span>
+          <span class="detail-value">${escapeHtml(ev.report_note)}</span>
+        </div>
+      ` : ''}
     </div>
 
     ${ev.admin_comment ? `
@@ -910,18 +1058,14 @@ function openEventDetailsModal(eventId) {
       </div>
     ` : ''}
 
-    ${hasReport ? `
-      <div class="detail-report-box">
-        <span>Фотоотчёт загружен (статус: ${escapeHtml(badge.label)}).</span>
-      </div>
-    ` : ''}
+    ${galleryHtml}
   `;
 
   const uploadBtn = document.getElementById('detailUploadBtn');
   if (uploadBtn) uploadBtn.classList.toggle('hidden', isDone);
 
-  const viewReportBtn = document.getElementById('detailViewReportBtn');
-  if (viewReportBtn) viewReportBtn.classList.toggle('hidden', !hasReport);
+  const downloadAllBtn = document.getElementById('detailDownloadAllBtn');
+  if (downloadAllBtn) downloadAllBtn.classList.toggle('hidden', fileIds.length === 0);
 
   document.getElementById('eventDetailsModal').classList.remove('hidden');
   renderIcons();
@@ -1052,17 +1196,22 @@ async function handlePhotoUploadSubmit(e) {
   if (bgIndicator) bgIndicator.classList.remove('hidden');
 
   try {
-    await apiRequest(
+    const res = await apiRequest(
       'uploadPhotoReport',
       { event_id: eventId, note, photos: photosPayload },
       { silentLoader: true }
     );
+    if (res.data && Array.isArray(res.data.file_ids)) {
+      targetEvent.file_ids = res.data.file_ids;
+      targetEvent.file_urls = res.data.file_urls || [];
+      targetEvent.download_urls = res.data.download_urls || [];
+      targetEvent.report_note = note;
+    }
     showToast('Фотоотчёт успешно доставлен и отправлен на проверку.', 'success');
     if (typeof onDataUpdated === 'function') {
       await onDataUpdated();
     }
   } catch (err) {
-    // Откат оптимистичного обновления при ошибке сервера
     targetEvent.status = previousStatus;
     if (state.currentUser && state.currentUser.user_id) {
       saveCachedEvents(state.currentUser.user_id, state.events);

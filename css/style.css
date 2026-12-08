@@ -1206,6 +1206,137 @@ button, input, select, textarea {
 .cal-event-meta { font-size: 0.8rem; color: var(--text-secondary); }
 .cal-mobile-action { display: none; }
 
+/* 3 главные плашки направлений */
+.direction-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+.direction-pills::-webkit-scrollbar { display: none; }
+.direction-pill {
+  min-height: 48px;
+  padding: 10px 16px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 0.94rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+}
+.direction-pill:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.direction-pill.active {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #FFFFFF;
+}
+
+/* Одноколоночная мобильная лента по датам */
+.mobile-feed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.mobile-feed-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mobile-feed-date {
+  font-size: 0.88rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  padding: 0 2px;
+  font-variant-numeric: tabular-nums;
+}
+.mobile-feed-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  border-left: 4px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mobile-feed-card.status-done { border-left-color: #15803D; }
+.mobile-feed-card.status-progress { border-left-color: var(--accent-info); }
+.mobile-feed-card.status-warning { border-left-color: var(--accent-deadline); }
+.mobile-feed-card.status-danger { border-left-color: #B91C1C; }
+.mobile-feed-card.status-neutral { border-left-color: #6B7280; }
+.mobile-feed-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.mobile-feed-title {
+  font-size: 1.06rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+.mobile-feed-meta {
+  font-size: 0.92rem;
+  color: var(--text-secondary);
+}
+
+/* Галерея фотоотчёта в модалке деталей с кнопками «Скачать фото» */
+.report-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px;
+  margin-top: 10px;
+}
+.report-photo-card {
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-card);
+  display: flex;
+  flex-direction: column;
+}
+.report-photo-thumb {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  display: block;
+  background: var(--bg-subtle);
+}
+.report-download-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 10px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-decoration: none;
+  border-top: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+}
+.report-download-link:hover {
+  background: var(--status-plan-bg);
+}
+.report-download-link svg {
+  width: 15px;
+  height: 15px;
+}
+
 /* Детали мероприятия */
 .detail-list { display: flex; flex-direction: column; gap: 12px; margin-bottom: 18px; }
 .detail-row {

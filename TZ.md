@@ -80,13 +80,13 @@ ngs-dashboard/
 
    * `Department` — Кафедра / Отдел (например, `Филология`, `Математика`, `Начальная школа`)
 
-   * `Stage` — Ступень (`1-4`, `5-9`, `10-11`, `Общая`)
+   * `Stage` — Звено (`Младшая школа`, `Старшая школа`, `Оба звена`)
 
    * `Login` — короткий логин или телефон/ID для входа
 
    * `PIN_Hash` — `SHA-256(PIN + SALT)` (открытый PIN не хранить!)
 
-   * `Roles` — роли через запятую (`teacher`, `admin`, `director`, `monitoring`, `zavuch`, `accountant`)
+   * `Roles` — роли через запятую (`admin`, `director`, `org_admin`, `teacher`)
 
    * `Status` — `Active` или `Archived` (мягкое удаление)
 
@@ -158,9 +158,17 @@ ngs-dashboard/
 
    * `Role` — активная роль
 
-   * `Action` — тип события (`LOGIN_OK`, `LOGIN_FAIL`, `LOGOUT`, `EVENT_CREATE`, `EVENT_MOVE`, `EVENT_DELETE`, `PHOTO_UPLOAD`, `REPORT_APPROVE`, `REPORT_REJECT`, `PIN_RESET`, `ACCOUNT_UNLOCK`, `MONTH_LOCK`)
+   * `Action` — тип события (`LOGIN_OK`, `LOGIN_FAIL`, `LOGOUT`, `EVENT_CREATE`, `EVENT_MOVE`, `EVENT_DELETE`, `PHOTO_UPLOAD`, `REPORT_APPROVE`, `REPORT_REJECT`, `PIN_RESET`, `ACCOUNT_UNLOCK`, `MONTH_LOCK`, `CLASS_CREATE`, `CLASS_DELETE`)
 
    * `Details` — краткое описание (например, `Event_ID: EV-2026-014, перенос на 2026-12-05`)
+
+6. **Лист `Classes` (Справочник классов и звеньев, без списка учеников):**
+
+   * `Class_ID` — уникальный ID (`CLS-001`)
+
+   * `Name` — название класса (например, `1 «А»`..`11 «В»`)
+
+   * `Stage` — звено (`Младшая школа` или `Старшая школа`)
 
 ### 3.2. Задел под Фазу 2 (Подключается позже)
 
@@ -182,11 +190,16 @@ ngs-dashboard/
 
 Скрипт автоматически поддерживает строгую иерархию внутри корневой папки `NGS_Platform_2026_2027`:
 
-1. **`Отчёты_NGS_2026_2027 / <Кафедра> / <ФИО_Учителя> / <ГГГГ-ММ-ДД_EventID>/`**
+1. **`NGS_Photo_Reports/`**
 
-   * Скрипт создаёт недостающие папки автоматически при первой загрузке фото.
+   * Плоская структура без лишних вложенных папок (только 3 папки направлений, ID которых кэшируются в `PropertiesService`):
+     - `01_Школьные_мероприятия`
+     - `02_Мероприятия_с_классом`
+     - `03_Проектная_работа`
 
-   * Для отображения фото в лайтбоксе через быстрый CDN (`https://lh3.googleusercontent.com/d/FILE_ID=w1200`) файлам фотоотчётов выставляется доступ чтения по ID (без вывода прямых ссылок на интерфейс Google Диска в UI).
+   * Имя файла: `YYYY-MM-DD_[Класс-если-есть]_[Название-мероприятия]_[Фамилия-учителя]_01.jpg`.
+
+   * Для просмотра и скачивания в платформе используются `https://lh3.googleusercontent.com/d/FILE_ID=w1200` и прямая ссылка скачивания `https://drive.google.com/uc?export=download&id=FILE_ID`.
 
 2. **`Мониторинг_2026_2027 / <Класс> / <Предмет>/`** *(Фаза 2)*
 

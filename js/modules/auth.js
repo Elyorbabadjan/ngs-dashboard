@@ -54,6 +54,7 @@ export function clearSession() {
   if (storedUser && storedUser.user_id) {
     removeLocalCache(`ngs_cache_events_${storedUser.user_id}`);
     removeLocalCache(`ngs_cache_users_${storedUser.user_id}`);
+    removeLocalCache(`ngs_cache_classes_${storedUser.user_id}`);
     sessionStorage.removeItem(`ngs_cache_events_${storedUser.user_id}`);
     sessionStorage.removeItem(`ngs_cache_users_${storedUser.user_id}`);
   }

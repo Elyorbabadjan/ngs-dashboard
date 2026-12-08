@@ -1,11 +1,12 @@
 /**
- * Административный модуль (только для роли admin):
- * 1) «Управление планом»: добавление (одиночное и массовое), редактирование, удаление.
- * 2) «Сотрудники и доступ»: список, добавление, блокировка Active/Blocked, сброс PIN.
+ * Административный модуль:
+ * 1) «План таблицей» (для admin и org_admin): добавление (одиночное и массовое), редактирование, удаление.
+ * 2) «Сотрудники и доступы» (только admin): 4 роли, звено учителя, блокировка, сброс PIN + справочник классов.
  */
 
 import { apiRequest, getLocalCache, setLocalCache } from './api.js';
 import {
+  DIRECTIONS,
   escapeHtml,
   formatDateRu,
   getRoleLabel,
@@ -15,48 +16,47 @@ import {
   showToast
 } from './utils.js';
 
-const DIVISIONS = ['Кафедры', 'Проектные работы', 'Администрация'];
 const USERS_CACHE_PREFIX = 'ngs_cache_users_';
+const CLASSES_CACHE_PREFIX = 'ngs_cache_classes_';
 
-/**
- * Возвращает кэшированный список сотрудников из sessionStorage для user_id.
- * @param {string} userId
- * @returns {Array<Object>|null}
- */
 export function getCachedUsers(userId) {
   if (!userId) return null;
   const parsed = getLocalCache(USERS_CACHE_PREFIX + userId);
   return Array.isArray(parsed) ? parsed : null;
 }
 
-/**
- * Сохраняет список сотрудников в localStorage с привязкой к user_id.
- * @param {string} userId
- * @param {Array<Object>} users
- */
 export function saveCachedUsers(userId, users) {
   if (!userId || !Array.isArray(users)) return;
   setLocalCache(USERS_CACHE_PREFIX + userId, users);
 }
 
+export function getCachedClasses(userId) {
+  if (!userId) return null;
+  const parsed = getLocalCache(CLASSES_CACHE_PREFIX + userId);
+  return Array.isArray(parsed) ? parsed : null;
+}
+
+export function saveCachedClasses(userId, classes) {
+  if (!userId || !Array.isArray(classes)) return;
+  setLocalCache(CLASSES_CACHE_PREFIX + userId, classes);
+}
+
 let adminState = {
   users: [],
-  events: []
+  events: [],
+  classes: [],
+  activeRole: 'admin'
 };
 
 let bound = false;
 let onRefreshAll = null;
 
-/**
- * Инициализирует обработчики административных вкладок и модальных окон.
- * @param {Function} refreshCallback
- */
 export function initAdminModule(refreshCallback) {
   onRefreshAll = refreshCallback;
   if (bound) return;
   bound = true;
 
-  // Вкладка «План таблицей» (для admin включает управление планом)
+  // Вкладка «План таблицей» (admin и org_admin)
   const plansTab = document.getElementById('tabTable');
   if (plansTab) {
     plansTab.addEventListener('submit', async (e) => {
@@ -81,22 +81,26 @@ export function initAdminModule(refreshCallback) {
     });
   }
 
-  // Вкладка «Сотрудники и доступ»
+  // Вкладка «Сотрудники и доступы» + «Справочник классов» (только admin)
   const usersTab = document.getElementById('tabAdminUsers');
   if (usersTab) {
     usersTab.addEventListener('submit', async (e) => {
       if (e.target.id === 'addUserForm') {
         e.preventDefault();
         await handleAddUser(e.target);
+      } else if (e.target.id === 'addClassForm') {
+        e.preventDefault();
+        await handleAddClass(e.target);
       }
     });
 
     usersTab.addEventListener('click', (e) => {
       const toggleBtn = e.target.closest('[data-action="toggle-user-status"]');
       if (toggleBtn) {
-        const userId = toggleBtn.getAttribute('data-user-id');
-        const nextStatus = toggleBtn.getAttribute('data-next-status');
-        handleToggleUserStatus(userId, nextStatus);
+        handleToggleUserStatus(
+          toggleBtn.getAttribute('data-user-id'),
+          toggleBtn.getAttribute('data-next-status')
+        );
       }
       const resetBtn = e.target.closest('[data-action="open-reset-pin"]');
       if (resetBtn) {
@@ -105,14 +109,15 @@ export function initAdminModule(refreshCallback) {
           resetBtn.getAttribute('data-user-name')
         );
       }
+      const delClassBtn = e.target.closest('[data-action="delete-class"]');
+      if (delClassBtn) {
+        handleDeleteClass(delClassBtn.getAttribute('data-class-id'));
+      }
     });
   }
 
-  // Модалка массового добавления
   bindModal('bulkEventsModal', 'bulkEventsForm', handleBulkAddEvents);
-  // Модалка редактирования мероприятия
   bindModal('editEventModal', 'editEventForm', handleUpdateEvent);
-  // Модалка сброса PIN
   bindModal('resetPinModal', 'resetPinForm', handleResetPinSubmit);
 }
 
@@ -145,16 +150,18 @@ function closeModal(modalId) {
 }
 
 /**
- * Отрисовывает обе административные вкладки.
- * @param {Array<Object>} events
- * @param {Array<Object>} users
+ * Отрисовывает панели администратора и замдиректора по орг. части.
  */
-export function renderAdminPanels(events, users) {
+export function renderAdminPanels(events, users, classes = [], activeRole = 'admin') {
   adminState.events = Array.isArray(events) ? events : [];
   adminState.users = Array.isArray(users) ? users : [];
+  adminState.classes = Array.isArray(classes) ? classes : [];
+  adminState.activeRole = activeRole;
 
   renderAdminPlansTab();
-  renderAdminUsersTab();
+  if (activeRole === 'admin') {
+    renderAdminUsersTab();
+  }
   populateModalUserSelects();
   renderIcons();
 }
@@ -170,6 +177,16 @@ function getResponsibleOptionsHtml(selectedId = '') {
   ].join('');
 }
 
+function getClassOrStageOptionsHtml(selectedStage = 'Общешкольная') {
+  const fixed = ['Общешкольная', 'Младшая школа', 'Старшая школа'];
+  const classNames = adminState.classes.map((c) => c.name);
+  const allOptions = Array.from(new Set(fixed.concat(classNames)));
+  return allOptions.map((opt) => {
+    const sel = opt === selectedStage ? 'selected' : '';
+    return `<option value="${escapeHtml(opt)}" ${sel}>${escapeHtml(opt)}</option>`;
+  }).join('');
+}
+
 function populateModalUserSelects() {
   const bulkSelect = document.getElementById('bulkResponsibleSelect');
   if (bulkSelect) {
@@ -181,9 +198,6 @@ function populateModalUserSelects() {
   }
 }
 
-/**
- * Вкладка «Управление планом».
- */
 function renderAdminPlansTab() {
   const container = document.getElementById('tabTable');
   if (!container) return;
@@ -192,6 +206,8 @@ function renderAdminPlansTab() {
   adminState.users.forEach((u) => {
     usersMap[u.user_id] = u;
   });
+
+  const defaultDir = adminState.activeRole === 'org_admin' ? 'Школьные мероприятия' : DIRECTIONS[0];
 
   container.innerHTML = `
     <div class="admin-stack">
@@ -210,9 +226,9 @@ function renderAdminPlansTab() {
         <form id="singleEventForm">
           <div class="form-grid-3">
             <div class="form-group">
-              <label for="evCategory">Раздел</label>
+              <label for="evCategory">Направление</label>
               <select id="evCategory" name="category" class="select" required>
-                ${DIVISIONS.map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('')}
+                ${DIRECTIONS.map((d) => `<option value="${escapeHtml(d)}" ${d === defaultDir ? 'selected' : ''}>${escapeHtml(d)}</option>`).join('')}
               </select>
             </div>
             <div class="form-group">
@@ -234,12 +250,9 @@ function renderAdminPlansTab() {
               <input id="evDate" name="date" type="date" class="input" required />
             </div>
             <div class="form-group">
-              <label for="evStage">Ступень</label>
+              <label for="evStage">Класс / Звено</label>
               <select id="evStage" name="stage" class="select">
-                <option value="Общешкольная">Общешкольная</option>
-                <option value="Начальная">Начальная</option>
-                <option value="Средняя">Средняя</option>
-                <option value="Старшая">Старшая</option>
+                ${getClassOrStageOptionsHtml('Общешкольная')}
               </select>
             </div>
           </div>
@@ -257,7 +270,7 @@ function renderAdminPlansTab() {
           <thead>
             <tr>
               <th>Мероприятие</th>
-              <th>Раздел / Кафедра</th>
+              <th>Направление / Кафедра</th>
               <th>Ответственный</th>
               <th>Срок</th>
               <th>Статус</th>
@@ -277,9 +290,9 @@ function renderAdminPlansTab() {
                 <tr>
                   <td class="td-primary">
                     <div class="cell-title">${escapeHtml(ev.short_title)}</div>
-                    <div class="cell-sub">${escapeHtml(ev.event_id)}</div>
+                    <div class="cell-sub">${escapeHtml(ev.event_id)}${ev.stage ? ' • ' + escapeHtml(ev.stage) : ''}</div>
                   </td>
-                  <td data-label="Раздел / Кафедра">
+                  <td data-label="Направление / Кафедра">
                     <div>${escapeHtml(ev.category || '—')}</div>
                     <div class="cell-sub">${escapeHtml(ev.department || '—')}</div>
                   </td>
@@ -309,9 +322,6 @@ function renderAdminPlansTab() {
   `;
 }
 
-/**
- * Вкладка «Сотрудники и доступ».
- */
 function renderAdminUsersTab() {
   const container = document.getElementById('tabAdminUsers');
   if (!container) return;
@@ -322,7 +332,7 @@ function renderAdminUsersTab() {
         <div class="section-header">
           <div>
             <h2 class="section-title">Добавить сотрудника</h2>
-            <p class="section-subtitle">Создание профиля с серверным хешированием PIN-кода</p>
+            <p class="section-subtitle">4 роли доступа, звено учителя и серверное хеширование PIN-кода</p>
           </div>
         </div>
 
@@ -341,17 +351,25 @@ function renderAdminUsersTab() {
               <input id="usrDepartment" name="department" type="text" class="input" placeholder="Филология" required />
             </div>
             <div class="form-group">
+              <label for="usrStage">Звено</label>
+              <select id="usrStage" name="stage" class="select" required>
+                <option value="Младшая школа">Младшая школа</option>
+                <option value="Старшая школа">Старшая школа</option>
+                <option value="Оба звена">Оба звена</option>
+              </select>
+            </div>
+            <div class="form-group">
               <label for="usrRole">Роль</label>
               <select id="usrRole" name="role" class="select" required>
                 <option value="teacher">Учитель (teacher)</option>
-                <option value="monitor">Мониторинг (monitor)</option>
+                <option value="org_admin">Замдиректора по орг. части (org_admin)</option>
                 <option value="director">Директор (director)</option>
-                <option value="admin">Администратор (admin)</option>
+                <option value="admin">Админ (admin)</option>
               </select>
             </div>
             <div class="form-group">
               <label for="usrPin">Временный PIN-код</label>
-              <input id="usrPin" name="pin" type="password" inputmode="numeric" minlength="4" class="input" placeholder="От 4 цифр (6 для админа)" required />
+              <input id="usrPin" name="pin" type="password" inputmode="numeric" minlength="4" class="input" placeholder="От 4 цифр (6 для рук. ролей)" required />
             </div>
           </div>
           <div class="form-actions">
@@ -369,7 +387,7 @@ function renderAdminUsersTab() {
             <tr>
               <th>Сотрудник</th>
               <th>Логин</th>
-              <th>Кафедра</th>
+              <th>Кафедра / Звено</th>
               <th>Роль</th>
               <th>Статус</th>
               <th>Действия</th>
@@ -387,7 +405,10 @@ function renderAdminUsersTab() {
                     <div class="cell-sub">${escapeHtml(u.user_id)}</div>
                   </td>
                   <td data-label="Логин">${escapeHtml(u.login)}</td>
-                  <td data-label="Кафедра">${escapeHtml(u.department || '—')}</td>
+                  <td data-label="Кафедра / Звено">
+                    <div>${escapeHtml(u.department || '—')}</div>
+                    <div class="cell-sub">${escapeHtml(u.stage || '—')}</div>
+                  </td>
                   <td data-label="Роль">
                     <span class="badge badge-neutral">${escapeHtml(roleText)}</span>
                   </td>
@@ -419,6 +440,73 @@ function renderAdminUsersTab() {
             }).join('')}
           </tbody>
         </table>
+      </div>
+
+      <!-- Справочник классов и звеньев (без списка учеников) -->
+      <div class="card">
+        <div class="section-header">
+          <div>
+            <h2 class="section-title">Справочник классов</h2>
+            <p class="section-subtitle">Классы и звенья школы (без персональных данных учеников)</p>
+          </div>
+        </div>
+
+        <form id="addClassForm">
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="clsName">Название класса</label>
+              <input id="clsName" name="name" type="text" class="input" placeholder="Например: 5 «А»" required />
+            </div>
+            <div class="form-group">
+              <label for="clsStage">Звено</label>
+              <select id="clsStage" name="stage" class="select" required>
+                <option value="Младшая школа">Младшая школа</option>
+                <option value="Старшая школа">Старшая школа</option>
+              </select>
+            </div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">
+              <i data-lucide="plus"></i>
+              <span>Добавить класс</span>
+            </button>
+          </div>
+        </form>
+
+        <div class="table-wrap" style="margin-top: 16px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Класс</th>
+                <th>Звено</th>
+                <th>Действия</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${adminState.classes.length === 0 ? `
+                <tr>
+                  <td colspan="3" class="empty-state">Справочник классов пока пуст.</td>
+                </tr>
+              ` : adminState.classes.map((cls) => `
+                <tr>
+                  <td class="td-primary">
+                    <div class="cell-title">${escapeHtml(cls.name)}</div>
+                    <div class="cell-sub">${escapeHtml(cls.class_id)}</div>
+                  </td>
+                  <td data-label="Звено">
+                    <span class="badge badge-neutral">${escapeHtml(cls.stage)}</span>
+                  </td>
+                  <td data-label="Действия">
+                    <button type="button" class="btn btn-ghost btn-sm" data-action="delete-class" data-class-id="${escapeHtml(cls.class_id)}">
+                      <i data-lucide="trash-2"></i>
+                      <span>Удалить</span>
+                    </button>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   `;
@@ -490,7 +578,7 @@ function openEditEventModal(eventId) {
 
   document.getElementById('editEventId').value = ev.event_id;
   document.getElementById('editEventTitle').value = ev.short_title || '';
-  document.getElementById('editEventCategory').value = ev.category || 'Кафедры';
+  document.getElementById('editEventCategory').value = ev.category || DIRECTIONS[0];
   document.getElementById('editEventDepartment').value = ev.department || '';
   document.getElementById('editEventResponsible').innerHTML = getResponsibleOptionsHtml(ev.responsible_id);
   document.getElementById('editEventDate').value = ev.date || '';
@@ -542,6 +630,7 @@ async function handleAddUser(form) {
     fullName: fd.get('fullName'),
     login: fd.get('login'),
     department: fd.get('department'),
+    stage: fd.get('stage'),
     role: fd.get('role'),
     pin: fd.get('pin')
   };
@@ -582,6 +671,33 @@ async function handleResetPinSubmit(form) {
     });
     showToast('PIN-код сброшен, активные сессии сотрудника завершены.', 'success');
     closeModal('resetPinModal');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleAddClass(form) {
+  const fd = new FormData(form);
+  try {
+    await apiRequest('addClass', {
+      name: fd.get('name'),
+      stage: fd.get('stage')
+    });
+    showToast('Класс добавлен в справочник.', 'success');
+    form.reset();
+    if (onRefreshAll) await onRefreshAll();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleDeleteClass(classId) {
+  if (!classId) return;
+  if (!window.confirm(`Удалить класс ${classId} из справочника?`)) return;
+  try {
+    await apiRequest('deleteClass', { class_id: classId });
+    showToast('Класс удалён.', 'success');
+    if (onRefreshAll) await onRefreshAll();
   } catch (err) {
     showToast(err.message, 'error');
   }

@@ -1,7 +1,7 @@
 /**
  * Главная точка входа клиентского приложения NGS Dashboard (App Shell).
- * Управляет экраном входа, левым сайдбаром, мобильной нижней панелью,
- * единым запросом getBootstrapData и паттерном Stale-While-Revalidate (SWR).
+ * Управляет экраном входа, 4 ролями, тихой фоновой синхронизацией (45с + visibilitychange),
+ * единым getBootstrapData и SWR-кэшированием в localStorage.
  */
 
 import { apiRequest, setUnauthorizedHandler } from './modules/api.js';
@@ -26,7 +26,9 @@ import {
   initAdminModule,
   renderAdminPanels,
   getCachedUsers,
-  saveCachedUsers
+  saveCachedUsers,
+  getCachedClasses,
+  saveCachedClasses
 } from './modules/admin.js';
 import {
   escapeHtml,
@@ -38,25 +40,32 @@ import {
 } from './modules/utils.js';
 
 const PWA_DISMISS_KEY = 'ngs_pwa_banner_dismissed';
+const AUTO_SYNC_INTERVAL_MS = 45000;
+const VISIBILITY_MIN_GAP_MS = 5000;
 
 const appState = {
   user: null,
   activeRole: 'teacher',
-  activeNav: 'overview', // 'overview' | 'table' | 'reports' | 'adminUsers'
+  activeNav: 'overview',
   events: [],
   users: [],
-  hasRenderedData: false
+  classes: [],
+  hasRenderedData: false,
+  lastSyncAt: 0,
+  syncInFlight: false
 };
 
 let deferredInstallPrompt = null;
+let autoSyncTimer = null;
 
 document.addEventListener('DOMContentLoaded', () => {
   initPwaPrompt();
   bindGlobalEvents();
-  initDashboardModule(() => refreshWorkspaceData(false));
-  initAdminModule(() => refreshWorkspaceData(false));
+  initDashboardModule(() => refreshWorkspaceData(false, true));
+  initAdminModule(() => refreshWorkspaceData(false, true));
 
   setUnauthorizedHandler((msg) => {
+    stopAutoSync();
     clearSession();
     showLoginScreen(msg);
   });
@@ -64,10 +73,6 @@ document.addEventListener('DOMContentLoaded', () => {
   bootstrapAuth();
 });
 
-/**
- * Стартовая загрузка (Stale-While-Revalidate):
- * мгновенная отрисовка из sessionStorage + фоновое обновление через getBootstrapData.
- */
 async function bootstrapAuth() {
   const token = getSessionToken();
   const storedUser = getStoredUser();
@@ -82,9 +87,6 @@ async function bootstrapAuth() {
   renderIcons();
 }
 
-/**
- * Привязывает глобальные обработчики событий (без inline onclick).
- */
 function bindGlobalEvents() {
   document.addEventListener('click', async (e) => {
     if (e.target.closest('[data-action="reload-app"]')) {
@@ -93,11 +95,12 @@ function bindGlobalEvents() {
     }
 
     if (e.target.closest('[data-action="refresh-data"]')) {
-      await refreshWorkspaceData(true);
+      await refreshWorkspaceData(true, false);
       return;
     }
 
     if (e.target.closest('[data-action="logout-user"]')) {
+      stopAutoSync();
       await logout('Вы вышли из системы.');
       return;
     }
@@ -115,6 +118,15 @@ function bindGlobalEvents() {
       const dept = deptBtn.getAttribute('data-dept-filter');
       applyExternalFilters({ department: dept });
       renderSidebarDepartments();
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && appState.user) {
+      const elapsed = Date.now() - appState.lastSyncAt;
+      if (elapsed >= VISIBILITY_MIN_GAP_MS) {
+        refreshWorkspaceData(false, true);
+      }
     }
   });
 
@@ -141,10 +153,6 @@ function bindGlobalEvents() {
   }
 }
 
-/**
- * Обработка входа по логину и PIN-коду.
- * @param {SubmitEvent} e
- */
 async function handleLoginSubmit(e) {
   e.preventDefault();
   const loginInput = document.getElementById('loginInput');
@@ -180,11 +188,6 @@ async function handleLoginSubmit(e) {
   }
 }
 
-/**
- * Переход в рабочее пространство (App Shell).
- * @param {Object} user
- * @param {boolean} isBootstrap
- */
 async function enterApplication(user, isBootstrap) {
   appState.user = user;
   const roles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : ['teacher'];
@@ -195,38 +198,56 @@ async function enterApplication(user, isBootstrap) {
   document.getElementById('appShell').classList.remove('hidden');
 
   startInactivityWatcher((reason) => {
+    stopAutoSync();
     showLoginScreen(reason);
   });
 
+  startAutoSync();
   renderHeader();
   renderNavigationAndTabs();
 
   const cachedEvents = getCachedEvents(user.user_id);
   const cachedUsers = getCachedUsers(user.user_id);
+  const cachedClasses = getCachedClasses(user.user_id);
   const hasCache = Array.isArray(cachedEvents);
 
   if (hasCache) {
     appState.events = cachedEvents;
     appState.users = Array.isArray(cachedUsers) ? cachedUsers : [];
+    appState.classes = Array.isArray(cachedClasses) ? cachedClasses : [];
     appState.hasRenderedData = true;
     renderWorkspaceViews();
   } else {
     appState.events = [];
     appState.users = [];
+    appState.classes = [];
     appState.hasRenderedData = false;
   }
 
   await refreshWorkspaceData(false, hasCache || isBootstrap);
 }
 
-/**
- * Возвращает пользователя на экран входа.
- * @param {string} [message]
- */
+function startAutoSync() {
+  stopAutoSync();
+  autoSyncTimer = setInterval(() => {
+    if (document.visibilityState === 'visible' && appState.user) {
+      refreshWorkspaceData(false, true);
+    }
+  }, AUTO_SYNC_INTERVAL_MS);
+}
+
+function stopAutoSync() {
+  if (autoSyncTimer) {
+    clearInterval(autoSyncTimer);
+    autoSyncTimer = null;
+  }
+}
+
 function showLoginScreen(message) {
   appState.user = null;
   appState.events = [];
   appState.users = [];
+  appState.classes = [];
   appState.hasRenderedData = false;
 
   document.getElementById('appShell').classList.add('hidden');
@@ -245,9 +266,6 @@ function showLoginScreen(message) {
   renderIcons();
 }
 
-/**
- * Заполняет профиль пользователя и переключатель ролей в нижней части сайдбара.
- */
 function renderHeader() {
   const user = appState.user;
   if (!user) return;
@@ -274,9 +292,6 @@ function renderHeader() {
   }
 }
 
-/**
- * Синхронизирует активные вкладки в сайдбаре, Bottom Bar и основной области.
- */
 function renderNavigationAndTabs() {
   const isAdmin = appState.activeRole === 'admin';
   const badgeEl = document.getElementById('headerRoleBadge');
@@ -310,9 +325,6 @@ function renderNavigationAndTabs() {
   });
 }
 
-/**
- * Отрисовывает активные модули, счётчик фотоотчётов и список кафедр в сайдбаре.
- */
 function renderWorkspaceViews() {
   const usersMap = {};
   appState.users.forEach((u) => {
@@ -323,15 +335,12 @@ function renderWorkspaceViews() {
   renderSidebarDepartments();
 
   renderDashboard(appState.events, appState.activeRole, usersMap, appState.user, appState.activeNav);
-  if (appState.activeRole === 'admin') {
-    renderAdminPanels(appState.events, appState.users);
+  if (appState.activeRole === 'admin' || appState.activeRole === 'org_admin') {
+    renderAdminPanels(appState.events, appState.users, appState.classes, appState.activeRole);
   }
   renderIcons();
 }
 
-/**
- * Обновляет счётчик непроверенных фотоотчётов в сайдбаре и Bottom Bar.
- */
 function updateReportsCounter() {
   const reviewCount = appState.events.filter(
     (ev) => String(ev.status || '').trim().toLowerCase() === 'на проверке'
@@ -345,9 +354,6 @@ function updateReportsCounter() {
   });
 }
 
-/**
- * Рендерит секцию «КАФЕДРЫ И НАПРАВЛЕНИЯ» с цветными точками статусов.
- */
 function renderSidebarDepartments() {
   const container = document.getElementById('sidebarDepartments');
   if (!container) return;
@@ -377,7 +383,7 @@ function renderSidebarDepartments() {
   const allBtnHtml = `
     <button type="button" class="sidebar-item ${activeDept === '' ? 'active' : ''}" data-dept-filter="">
       <span class="dept-dot" style="background: #111827;"></span>
-      <span>Все направления</span>
+      <span>Все кафедры</span>
     </button>
   `;
 
@@ -399,19 +405,18 @@ function renderSidebarDepartments() {
   container.innerHTML = allBtnHtml + deptBtnsHtml;
 }
 
-/**
- * Загружает данные одним запросом getBootstrapData, обновляет кэш sessionStorage
- * и перерисовывает интерфейс только при наличии изменений.
- */
 async function refreshWorkspaceData(notify = false, silent = false) {
-  if (!appState.user) return;
+  if (!appState.user || appState.syncInFlight) return;
+  appState.syncInFlight = true;
 
   try {
     const res = await apiRequest('getBootstrapData', {}, { silentLoader: silent && appState.hasRenderedData });
+    appState.lastSyncAt = Date.now();
     const data = res.data || {};
     const freshUser = data.user || appState.user;
     const freshEvents = Array.isArray(data.events) ? data.events : [];
     const freshUsers = Array.isArray(data.users) ? data.users : [];
+    const freshClasses = Array.isArray(data.classes) ? data.classes : [];
 
     const token = getSessionToken();
     if (token && freshUser) {
@@ -421,13 +426,16 @@ async function refreshWorkspaceData(notify = false, silent = false) {
     const userChanged = JSON.stringify(freshUser) !== JSON.stringify(appState.user);
     const eventsChanged = JSON.stringify(freshEvents) !== JSON.stringify(appState.events);
     const usersChanged = JSON.stringify(freshUsers) !== JSON.stringify(appState.users);
+    const classesChanged = JSON.stringify(freshClasses) !== JSON.stringify(appState.classes);
 
     appState.user = freshUser;
     appState.events = freshEvents;
     appState.users = freshUsers;
+    appState.classes = freshClasses;
 
     saveCachedEvents(freshUser.user_id, freshEvents);
     saveCachedUsers(freshUser.user_id, freshUsers);
+    saveCachedClasses(freshUser.user_id, freshClasses);
 
     if (userChanged) {
       const roles = Array.isArray(freshUser.roles) && freshUser.roles.length > 0 ? freshUser.roles : ['teacher'];
@@ -438,7 +446,7 @@ async function refreshWorkspaceData(notify = false, silent = false) {
       renderNavigationAndTabs();
     }
 
-    if (!appState.hasRenderedData || eventsChanged || usersChanged || userChanged) {
+    if (!appState.hasRenderedData || eventsChanged || usersChanged || classesChanged || userChanged) {
       appState.hasRenderedData = true;
       renderWorkspaceViews();
     }
@@ -450,12 +458,11 @@ async function refreshWorkspaceData(notify = false, silent = false) {
     if (!appState.hasRenderedData) {
       showToast(err.message || 'Не удалось загрузить данные.', 'error');
     }
+  } finally {
+    appState.syncInFlight = false;
   }
 }
 
-/**
- * Подсказка установки PWA для мобильных браузеров при первом визите.
- */
 function initPwaPrompt() {
   const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
