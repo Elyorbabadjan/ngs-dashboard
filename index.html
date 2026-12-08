@@ -173,7 +173,7 @@
             </button>
             <button type="button" class="sidebar-item hidden" data-nav="adminUsers" data-admin-only="true">
               <i data-lucide="users"></i>
-              <span>Сотрудники и доступы</span>
+              <span>Справочники и сотрудники</span>
             </button>
           </nav>
         </div>
@@ -553,6 +553,197 @@
         <button type="button" id="excelUploadValidBtn" class="btn btn-primary hidden" disabled>
           <i data-lucide="check-circle-2"></i>
           <span>Загрузить корректные мероприятия</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== МОДАЛЬНОЕ ОКНО: РЕДАКТИРОВАНИЕ СОТРУДНИКА (АДМИН) ===== -->
+  <div id="editUserModal" class="modal-backdrop modal-sheet hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-dialog-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">Редактирование сотрудника</h3>
+          <p id="editUserIdLabel" class="section-subtitle"></p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="editUserModal" aria-label="Закрыть">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <form id="editUserForm">
+        <input id="editUserId" name="user_id" type="hidden" />
+        <div class="form-group">
+          <label for="editUserFullName">ФИО сотрудника</label>
+          <input id="editUserFullName" name="fullName" type="text" class="input" required />
+        </div>
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="editUserDepartment">Кафедра</label>
+            <input id="editUserDepartment" name="department" type="text" class="input" required />
+          </div>
+          <div class="form-group">
+            <label for="editUserStage">Звено</label>
+            <select id="editUserStage" name="stage" class="select" required>
+              <option value="Младшая школа">Младшая школа</option>
+              <option value="Старшая школа">Старшая школа</option>
+              <option value="Оба звена">Оба звена</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="editUserRole">Роль</label>
+            <select id="editUserRole" name="role" class="select" required>
+              <option value="teacher">Учитель</option>
+              <option value="org_admin">Замдиректора по орг. части</option>
+              <option value="director">Директор</option>
+              <option value="admin">Админ</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="editUserStatus">Статус</label>
+            <select id="editUserStatus" name="status" class="select" required>
+              <option value="Active">Active (Активен)</option>
+              <option value="Blocked">Blocked (Заблокирован)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="editUserNewPin">Новый PIN-код (оставьте пустым, если менять не нужно)</label>
+          <input id="editUserNewPin" name="newPin" type="password" inputmode="numeric" class="input" placeholder="Минимум 4 цифры (6 для рук. ролей)" />
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-secondary" data-close-modal="editUserModal">Отмена</button>
+          <button type="submit" class="btn btn-primary">
+            <i data-lucide="save"></i>
+            <span>Сохранить</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===== МОДАЛЬНОЕ ОКНО: РЕДАКТИРОВАНИЕ КЛАССА (АДМИН) ===== -->
+  <div id="editClassModal" class="modal-backdrop modal-sheet hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-dialog-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="modal-header">
+        <h3 class="modal-title">Редактирование класса</h3>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="editClassModal" aria-label="Закрыть">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <form id="editClassForm">
+        <input id="editClassId" name="class_id" type="hidden" />
+        <div class="form-group">
+          <label for="editClassName">Название класса</label>
+          <input id="editClassName" name="name" type="text" class="input" required />
+        </div>
+        <div class="form-group">
+          <label for="editClassStage">Звено</label>
+          <select id="editClassStage" name="stage" class="select" required>
+            <option value="Младшая школа">Младшая школа</option>
+            <option value="Старшая школа">Старшая школа</option>
+          </select>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-secondary" data-close-modal="editClassModal">Отмена</button>
+          <button type="submit" class="btn btn-primary">
+            <i data-lucide="save"></i>
+            <span>Сохранить</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===== МОДАЛЬНОЕ ОКНО: БЫСТРОЕ СОЗДАНИЕ ПАРАЛЛЕЛИ (АДМИН) ===== -->
+  <div id="parallelClassModal" class="modal-backdrop modal-sheet hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-dialog-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">Быстро создать параллель</h3>
+          <p class="section-subtitle">Автоматическое создание всех классов параллели за один запрос</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="parallelClassModal" aria-label="Закрыть">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <form id="parallelClassForm">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="parallelNumber">Номер параллели (1–11)</label>
+            <input id="parallelNumber" name="grade" type="number" min="1" max="11" class="input" placeholder="Например: 5" required />
+          </div>
+          <div class="form-group">
+            <label for="parallelStage">Звено</label>
+            <select id="parallelStage" name="stage" class="select" required>
+              <option value="Младшая школа">Младшая школа</option>
+              <option value="Старшая школа">Старшая школа</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Выберите буквы классов</label>
+          <div class="weekday-chips">
+            <label class="weekday-chip"><input type="checkbox" name="letters" value="А" checked /><span>А</span></label>
+            <label class="weekday-chip"><input type="checkbox" name="letters" value="Б" checked /><span>Б</span></label>
+            <label class="weekday-chip"><input type="checkbox" name="letters" value="В" checked /><span>В</span></label>
+            <label class="weekday-chip"><input type="checkbox" name="letters" value="Г" /><span>Г</span></label>
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-secondary" data-close-modal="parallelClassModal">Отмена</button>
+          <button type="submit" class="btn btn-primary">
+            <i data-lucide="layers"></i>
+            <span>Создать параллель</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===== МОДАЛЬНОЕ ОКНО: ИМПОРТ УЧИТЕЛЕЙ И КЛАССОВ ИЗ EXCEL (АДМИН) ===== -->
+  <div id="excelDirectoryImportModal" class="modal-backdrop modal-sheet hidden" role="dialog" aria-modal="true">
+    <div class="modal-dialog modal-dialog-sheet modal-dialog-wide">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">Импорт учителей и классов из Excel (.xlsx)</h3>
+          <p class="section-subtitle">Пакетная загрузка листов «Сотрудники» и «Классы»</p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-icon" data-close-modal="excelDirectoryImportModal" aria-label="Закрыть">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+
+      <div class="import-steps">
+        <div class="import-step-box">
+          <div class="import-step-title">Шаг 1. Скачайте чистый шаблон (2 листа: Сотрудники и Классы)</div>
+          <button type="button" id="downloadDirectoryTemplateBtn" class="btn btn-secondary" style="margin-top: 8px;">
+            <i data-lucide="file-spreadsheet"></i>
+            <span>Скачать шаблон Сотрудники и Классы (.xlsx)</span>
+          </button>
+        </div>
+
+        <div class="import-step-box">
+          <div class="import-step-title">Шаг 2. Выберите заполненный файл (.xlsx)</div>
+          <label for="directoryExcelInput" class="photo-dropzone" style="min-height: 100px; margin-top: 8px;">
+            <i data-lucide="upload-cloud"></i>
+            <span class="photo-dropzone-title">Выбрать файл (.xlsx / .xls)</span>
+            <span id="directoryExcelLabel" class="photo-dropzone-sub">Листы «Сотрудники» и «Классы» будут проверены автоматически</span>
+            <input id="directoryExcelInput" type="file" accept=".xlsx,.xls" class="sr-only-input" />
+          </label>
+        </div>
+
+        <div id="directoryPreviewBar" class="import-stats-bar hidden"></div>
+      </div>
+
+      <div class="form-actions">
+        <button type="button" class="btn btn-secondary" data-close-modal="excelDirectoryImportModal">Закрыть</button>
+        <button type="button" id="directoryUploadBtn" class="btn btn-primary hidden" disabled>
+          <i data-lucide="check-circle-2"></i>
+          <span>Импортировать в базу</span>
         </button>
       </div>
     </div>

@@ -51,6 +51,24 @@ export function removeLocalCache(key) {
   }
 }
 
+/**
+ * Полностью очищает весь локальный SWR-кэш (ngs_cache_*) в localStorage.
+ */
+export function clearAllLocalCaches() {
+  try {
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('ngs_cache_')) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // Игнорируем ошибку доступа
+  }
+}
+
 let activeRequestsCount = 0;
 let unauthorizedHandler = null;
 

@@ -141,8 +141,12 @@ function doPost(e) {
         return jsonResponse(handleGetUsers(payload));
       case 'addUser':
         return jsonResponse(handleAddUser(payload));
+      case 'bulkCreateUsers':
+        return jsonResponse(handleBulkCreateUsers(payload));
       case 'updateUser':
         return jsonResponse(handleUpdateUser(payload));
+      case 'deleteUser':
+        return jsonResponse(handleDeleteUser(payload));
       case 'resetUserPin':
         return jsonResponse(handleResetUserPin(payload));
       case 'getEvents':
@@ -165,8 +169,14 @@ function doPost(e) {
         return jsonResponse(handleGetClasses(payload));
       case 'addClass':
         return jsonResponse(handleAddClass(payload));
+      case 'bulkCreateClasses':
+        return jsonResponse(handleBulkCreateClasses(payload));
+      case 'updateClass':
+        return jsonResponse(handleUpdateClass(payload));
       case 'deleteClass':
         return jsonResponse(handleDeleteClass(payload));
+      case 'resetServerCache':
+        return jsonResponse(handleResetServerCache(payload));
       default:
         return jsonResponse({ ok: false, code: 400, error: 'Неизвестное действие.' });
     }
@@ -708,6 +718,20 @@ function handleUpdateUser(payload) {
       }
     }
 
+    const newPin = String(payload.newPin || payload.pin || '').trim();
+    if (newPin) {
+      const targetRoles = updates.Roles ? parseRoles(updates.Roles) : parseRoles(targetRecord.data.Roles);
+      const pinCheck = validatePinForRoles(newPin, targetRoles);
+      if (!pinCheck.ok) {
+        return { ok: false, code: 400, error: pinCheck.error };
+      }
+      const salt = getRequiredProperty(PROP_KEYS.SALT);
+      updates.PIN_Hash = hashPin(newPin, salt);
+      updates.Failed_Attempts = 0;
+      updates.Locked_Until = '';
+      isBlocking = true;
+    }
+
     if (Object.keys(updates).length === 0) {
       return { ok: false, code: 400, error: 'Нет полей для обновления.' };
     }
@@ -719,15 +743,187 @@ function handleUpdateUser(payload) {
       deleteUserSessions(sessionsSheet, targetUserId);
     }
 
+    const safeUpdated = Object.assign({}, updates);
+    if (safeUpdated.PIN_Hash) safeUpdated.PIN_Hash = '[UPDATED]';
+
     writeAuditLog(
       ss,
       String(auth.user.User_ID),
       'admin',
       'USER_UPDATE',
-      'Обновлён сотрудник ' + targetUserId + ': ' + Object.keys(updates).join(', ')
+      'Обновлён сотрудник ' + targetUserId + ': ' + Object.keys(safeUpdated).join(', ')
     );
 
-    return { ok: true, code: 200, data: { user_id: targetUserId, updated: updates } };
+    return { ok: true, code: 200, data: { user_id: targetUserId, updated: safeUpdated } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Пакетное добавление сотрудников одним вызовом setValues() (только admin).
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleBulkCreateUsers(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'bulkCreateUsers');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const items = Array.isArray(payload.usersArray)
+    ? payload.usersArray
+    : (Array.isArray(payload.users) ? payload.users : null);
+
+  if (!items || items.length === 0) {
+    return { ok: false, code: 400, error: 'Передайте непустой массив сотрудников.' };
+  }
+
+  const salt = getRequiredProperty(PROP_KEYS.SALT);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+
+  try {
+    const ss = getCoreSpreadsheet();
+    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+    const existingUsers = getAllRecords(usersSheet);
+    const existingLogins = {};
+    existingUsers.forEach(function (u) {
+      const l = String(u.Login || '').trim().toLowerCase();
+      if (l) existingLogins[l] = true;
+    });
+
+    let nextNum = extractMaxIdNumber(existingUsers, 'User_ID', 'USR-') + 1;
+    const rowsToInsert = [];
+    const createdIds = [];
+    const skipped = [];
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i] || {};
+      const login = String(item.login || '').trim();
+      const fullName = String(item.fullName || item.full_name || '').trim();
+      const department = String(item.department || 'Общая').trim();
+      const stage = String(item.stage || 'Младшая школа').trim();
+      const pin = String(item.pin || '').trim();
+      const roleRes = normalizeAndValidateRoles(item.role || item.roles || 'teacher');
+
+      if (!login || !fullName || !pin || !roleRes.ok) {
+        skipped.push(login || ('Строка ' + (i + 1)));
+        continue;
+      }
+      if (existingLogins[login.toLowerCase()]) {
+        skipped.push(login + ' (дубликат)');
+        continue;
+      }
+      const pinCheck = validatePinForRoles(pin, roleRes.roles);
+      if (!pinCheck.ok) {
+        skipped.push(login + ' (' + pinCheck.error + ')');
+        continue;
+      }
+
+      existingLogins[login.toLowerCase()] = true;
+      const userId = 'USR-' + padNumber(nextNum, 3);
+      nextNum += 1;
+      createdIds.push(userId);
+
+      rowsToInsert.push([
+        userId,
+        fullName,
+        department,
+        stage,
+        login,
+        hashPin(pin, salt),
+        roleRes.roles.join(','),
+        'Active',
+        0,
+        ''
+      ].map(sanitizeForSheet));
+    }
+
+    if (rowsToInsert.length > 0) {
+      const startRow = Math.max(usersSheet.getLastRow() + 1, 2);
+      const numCols = SHEET_HEADERS[SHEETS.USERS].length;
+      usersSheet.getRange(startRow, 1, rowsToInsert.length, numCols).setValues(rowsToInsert);
+
+      writeAuditLog(
+        ss,
+        String(auth.user.User_ID),
+        'admin',
+        'USER_BULK_CREATE',
+        'Импортировано сотрудников: ' + rowsToInsert.length + ', пропущено: ' + skipped.length
+      );
+    }
+
+    return {
+      ok: true,
+      code: 201,
+      data: { count: rowsToInsert.length, skipped: skipped, user_ids: createdIds }
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Мягкое удаление сотрудника (перевод в статус Archived) с защитой от удаления себя
+ * и последнего активного администратора.
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleDeleteUser(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'deleteUser');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const identifier = String(payload.user_id || payload.userId || payload.login || '').trim();
+  if (!identifier) {
+    return { ok: false, code: 400, error: 'Укажите user_id сотрудника.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+
+  try {
+    const ss = getCoreSpreadsheet();
+    const usersSheet = getSheetOrThrow(ss, SHEETS.USERS);
+    const targetRecord = findUserByIdOrLogin(usersSheet, identifier);
+    if (!targetRecord) {
+      return { ok: false, code: 404, error: 'Сотрудник не найден.' };
+    }
+
+    const targetUserId = String(targetRecord.data.User_ID).trim();
+    const currentUserId = String(auth.user.User_ID).trim();
+    if (targetUserId === currentUserId) {
+      return { ok: false, code: 400, error: 'Нельзя удалить собственный аккаунт.' };
+    }
+
+    const targetRoles = parseRoles(targetRecord.data.Roles);
+    if (targetRoles.indexOf('admin') !== -1) {
+      const allUsers = getAllRecords(usersSheet);
+      const activeAdmins = allUsers.filter(function (u) {
+        return String(u.Status) === 'Active' &&
+          parseRoles(u.Roles).indexOf('admin') !== -1 &&
+          String(u.User_ID).trim() !== targetUserId;
+      });
+      if (activeAdmins.length === 0) {
+        return { ok: false, code: 400, error: 'Нельзя удалить последнего активного администратора.' };
+      }
+    }
+
+    updateRecordById(usersSheet, 'User_ID', targetUserId, { Status: 'Archived' });
+    const sessionsSheet = getSheetOrThrow(ss, SHEETS.SESSIONS);
+    deleteUserSessions(sessionsSheet, targetUserId);
+
+    writeAuditLog(
+      ss,
+      currentUserId,
+      'admin',
+      'USER_ARCHIVE',
+      'Сотрудник ' + targetUserId + ' (' + targetRecord.data.Full_Name + ') переведён в Archived'
+    );
+
+    return { ok: true, code: 200, data: { user_id: targetUserId, archived: true } };
   } finally {
     lock.releaseLock();
   }
@@ -2359,7 +2555,113 @@ function handleAddClass(payload) {
 }
 
 /**
+ * Пакетное добавление классов (для параллелей и импорта из Excel, только admin).
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleBulkCreateClasses(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'bulkCreateClasses');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const items = Array.isArray(payload.classesArray)
+    ? payload.classesArray
+    : (Array.isArray(payload.classes) ? payload.classes : null);
+
+  if (!items || items.length === 0) {
+    return { ok: false, code: 400, error: 'Передайте непустой массив классов.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+
+  try {
+    const ss = getCoreSpreadsheet();
+    const sheet = ensureSingleSheet(ss, SHEETS.CLASSES);
+    const existingClasses = getAllRecords(sheet);
+    const existingNames = {};
+    existingClasses.forEach(function (c) {
+      const n = String(c.Name || '').trim().toLowerCase();
+      if (n) existingNames[n] = true;
+    });
+
+    let nextNum = extractMaxIdNumber(existingClasses, 'Class_ID', 'CLS-') + 1;
+    const rowsToInsert = [];
+    const createdIds = [];
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i] || {};
+      const name = String(item.name || '').trim();
+      const stage = String(item.stage || '').trim();
+      if (!name || CONFIG.ALLOWED_CLASS_STAGES.indexOf(stage) === -1) {
+        continue;
+      }
+      if (existingNames[name.toLowerCase()]) {
+        continue;
+      }
+      existingNames[name.toLowerCase()] = true;
+      const classId = 'CLS-' + padNumber(nextNum, 3);
+      nextNum += 1;
+      createdIds.push(classId);
+      rowsToInsert.push([classId, name, stage].map(sanitizeForSheet));
+    }
+
+    if (rowsToInsert.length > 0) {
+      const startRow = Math.max(sheet.getLastRow() + 1, 2);
+      sheet.getRange(startRow, 1, rowsToInsert.length, 3).setValues(rowsToInsert);
+      writeAuditLog(
+        ss,
+        String(auth.user.User_ID),
+        'admin',
+        'CLASS_BULK_CREATE',
+        'Добавлено классов: ' + rowsToInsert.length
+      );
+    }
+
+    return { ok: true, code: 201, data: { count: rowsToInsert.length, class_ids: createdIds } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Обновляет название и звено класса (только admin).
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleUpdateClass(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'updateClass');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const classId = String(payload.class_id || payload.id || '').trim();
+  const name = String(payload.name || '').trim();
+  const stage = String(payload.stage || '').trim();
+  if (!classId || !name || CONFIG.ALLOWED_CLASS_STAGES.indexOf(stage) === -1) {
+    return { ok: false, code: 400, error: 'Укажите class_id, корректное название и звено класса.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+  try {
+    const ss = getCoreSpreadsheet();
+    const sheet = ensureSingleSheet(ss, SHEETS.CLASSES);
+    const updated = updateRecordById(sheet, 'Class_ID', classId, { Name: name, Stage: stage });
+    if (!updated) {
+      return { ok: false, code: 404, error: 'Класс не найден.' };
+    }
+    writeAuditLog(ss, String(auth.user.User_ID), 'admin', 'CLASS_UPDATE', 'Обновлён класс ' + classId + ': ' + name + ' (' + stage + ')');
+    return { ok: true, code: 200, data: { class_id: classId, name: name, stage: stage } };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
  * Удаляет класс из справочника Classes по Class_ID (только admin).
+ * Проверяет отсутствие привязанных мероприятий в Events_Plan.
  * @param {Object} payload
  * @returns {Object}
  */
@@ -2379,16 +2681,74 @@ function handleDeleteClass(payload) {
   try {
     const ss = getCoreSpreadsheet();
     const sheet = ensureSingleSheet(ss, SHEETS.CLASSES);
-    const deleted = deleteRecordById(sheet, 'Class_ID', classId);
-    if (!deleted) {
+    const clsRecord = findRecordByField(sheet, 'Class_ID', classId, false);
+    if (!clsRecord) {
       return { ok: false, code: 404, error: 'Класс не найден.' };
     }
 
-    writeAuditLog(ss, String(auth.user.User_ID), 'admin', 'CLASS_DELETE', 'Удалён класс ' + classId);
+    const className = String(clsRecord.data.Name || '').trim();
+    const eventsSheet = ensureSingleSheet(ss, SHEETS.EVENTS_PLAN);
+    const allEvents = getAllRecords(eventsSheet);
+    const linkedEvents = allEvents.filter(function (ev) {
+      const evClassId = String(ev.Class_ID || '').trim();
+      const evClassName = String(ev.Class_Name || '').trim();
+      return evClassId === classId || (className && evClassName === className);
+    });
+
+    if (linkedEvents.length > 0) {
+      return {
+        ok: false,
+        code: 409,
+        error: 'Нельзя удалить класс «' + className + '»: к нему привязано мероприятий (' + linkedEvents.length + ').'
+      };
+    }
+
+    deleteRecordById(sheet, 'Class_ID', classId);
+    writeAuditLog(ss, String(auth.user.User_ID), 'admin', 'CLASS_DELETE', 'Удалён класс ' + classId + ' (' + className + ')');
     return { ok: true, code: 200, data: { class_id: classId, deleted: true } };
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * Сбрасывает кэшированные ID папок Google Drive в PropertiesService
+ * (не затрагивая SPREADSHEET_ID, ROOT_DRIVE_FOLDER_ID и SALT) для чистого пересоздания папок.
+ * @param {Object} payload
+ * @returns {Object}
+ */
+function handleResetServerCache(payload) {
+  const auth = requireAuthorizedUser(payload, ['admin'], 'resetServerCache');
+  if (!auth.ok) {
+    return auth;
+  }
+
+  const props = PropertiesService.getScriptProperties();
+  [
+    PROP_KEYS.REPORTS_FOLDER_ID,
+    PROP_KEYS.DIR_FOLDER_SCHOOL,
+    PROP_KEYS.DIR_FOLDER_CLASS,
+    PROP_KEYS.DIR_FOLDER_PROJECT
+  ].forEach(function (key) {
+    props.deleteProperty(key);
+  });
+
+  const ss = getCoreSpreadsheet();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(CONFIG.LOCK_WAIT_MS);
+  try {
+    writeAuditLog(
+      ss,
+      String(auth.user.User_ID),
+      'admin',
+      'CACHE_RESET',
+      'Сброшен серверный кэш ID папок Drive'
+    );
+  } finally {
+    lock.releaseLock();
+  }
+
+  return { ok: true, code: 200, data: { message: 'Серверный кэш папок Drive очищен.' } };
 }
 
 /**

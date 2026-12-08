@@ -6,7 +6,7 @@
  * 2) «Сотрудники и доступы» (только admin): 4 роли, звено учителя, справочник классов.
  */
 
-import { apiRequest, getLocalCache, setLocalCache } from './api.js';
+import { apiRequest, getLocalCache, setLocalCache, clearAllLocalCaches } from './api.js';
 import {
   CATEGORIES,
   normalizeCategory,
@@ -57,7 +57,12 @@ let adminState = {
   constructorMode: 'school', // 'school' | 'project'
   projectType: 'short', // 'short' | 'long'
   prepDates: [], // массив строк YYYY-MM-DD
-  excelValidPayloads: [] // проверенные строки Excel для bulkCreateEvents
+  excelValidPayloads: [], // проверенные строки Excel для bulkCreateEvents
+  directorySubTab: 'users', // 'users' | 'classes'
+  userSearch: '',
+  userStageFilter: '',
+  dirParsedUsers: [],
+  dirParsedClasses: []
 };
 
 let bound = false;
@@ -141,8 +146,23 @@ export function initAdminModule(refreshCallback) {
     });
   }
 
+  // Вкладка «Справочники и сотрудники» (только admin)
   const usersTab = document.getElementById('tabAdminUsers');
   if (usersTab) {
+    usersTab.addEventListener('input', (e) => {
+      if (e.target.id === 'adminUserSearch') {
+        adminState.userSearch = e.target.value.trim().toLowerCase();
+        renderUsersListOnly();
+      }
+    });
+
+    usersTab.addEventListener('change', (e) => {
+      if (e.target.id === 'adminUserStageFilter') {
+        adminState.userStageFilter = e.target.value;
+        renderUsersListOnly();
+      }
+    });
+
     usersTab.addEventListener('submit', async (e) => {
       if (e.target.id === 'addUserForm') {
         e.preventDefault();
@@ -154,20 +174,61 @@ export function initAdminModule(refreshCallback) {
     });
 
     usersTab.addEventListener('click', (e) => {
-      const toggleBtn = e.target.closest('[data-action="toggle-user-status"]');
-      if (toggleBtn) {
-        handleToggleUserStatus(
-          toggleBtn.getAttribute('data-user-id'),
-          toggleBtn.getAttribute('data-next-status')
-        );
+      const subBtn = e.target.closest('[data-dir-subtab]');
+      if (subBtn) {
+        adminState.directorySubTab = subBtn.getAttribute('data-dir-subtab');
+        renderAdminUsersTab();
+        renderIcons();
+        return;
       }
-      const resetBtn = e.target.closest('[data-action="open-reset-pin"]');
-      if (resetBtn) {
-        openResetPinModal(
-          resetBtn.getAttribute('data-user-id'),
-          resetBtn.getAttribute('data-user-name')
-        );
+
+      if (e.target.closest('[data-action="reset-all-caches"]')) {
+        handleResetAllCaches();
+        return;
       }
+
+      if (e.target.closest('[data-action="generate-user-pin"]')) {
+        const pinInput = document.getElementById('usrPin');
+        if (pinInput) {
+          const randomPin = String(Math.floor(100000 + Math.random() * 900000));
+          pinInput.type = 'text';
+          pinInput.value = randomPin;
+        }
+        return;
+      }
+
+      if (e.target.closest('[data-action="open-dir-excel-import"]')) {
+        openDirectoryExcelModal();
+        return;
+      }
+
+      if (e.target.closest('[data-action="open-parallel-modal"]')) {
+        openModal('parallelClassModal');
+        renderIcons();
+        return;
+      }
+
+      const editUserBtn = e.target.closest('[data-action="open-edit-user"]');
+      if (editUserBtn) {
+        openEditUserModal(editUserBtn.getAttribute('data-user-id'));
+        return;
+      }
+
+      const deleteUserBtn = e.target.closest('[data-action="delete-user"]');
+      if (deleteUserBtn) {
+        handleDeleteUser(
+          deleteUserBtn.getAttribute('data-user-id'),
+          deleteUserBtn.getAttribute('data-user-name')
+        );
+        return;
+      }
+
+      const editClassBtn = e.target.closest('[data-action="open-edit-class"]');
+      if (editClassBtn) {
+        openEditClassModal(editClassBtn.getAttribute('data-class-id'));
+        return;
+      }
+
       const delClassBtn = e.target.closest('[data-action="delete-class"]');
       if (delClassBtn) {
         handleDeleteClass(delClassBtn.getAttribute('data-class-id'));
@@ -178,6 +239,22 @@ export function initAdminModule(refreshCallback) {
   bindModal('bulkEventsModal', 'bulkEventsForm', handleBulkAddEvents);
   bindModal('editEventModal', 'editEventForm', handleUpdateEvent);
   bindModal('resetPinModal', 'resetPinForm', handleResetPinSubmit);
+  bindModal('editUserModal', 'editUserForm', handleEditUserSubmit);
+  bindModal('editClassModal', 'editClassForm', handleEditClassSubmit);
+  bindModal('parallelClassModal', 'parallelClassForm', handleParallelClassSubmit);
+
+  // Модалка «Импорт учителей и классов из Excel»
+  const dirModal = document.getElementById('excelDirectoryImportModal');
+  if (dirModal) {
+    dirModal.addEventListener('click', (e) => {
+      if (e.target === dirModal || e.target.closest('[data-close-modal="excelDirectoryImportModal"]')) {
+        closeModal('excelDirectoryImportModal');
+      }
+    });
+  }
+  document.getElementById('downloadDirectoryTemplateBtn')?.addEventListener('click', handleDownloadDirectoryTemplate);
+  document.getElementById('directoryExcelInput')?.addEventListener('change', handleDirectoryExcelSelected);
+  document.getElementById('directoryUploadBtn')?.addEventListener('click', handleDirectoryUpload);
 
   // Модалка «Умный импорт из Excel»
   const excelModal = document.getElementById('excelImportModal');
@@ -587,151 +664,208 @@ function renderAdminUsersTab() {
 
   container.innerHTML = `
     <div class="admin-stack">
-      <div class="card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">Добавить сотрудника</h2>
-            <p class="section-subtitle">4 роли доступа, звено учителя и серверное хеширование PIN-кода</p>
-          </div>
+      <div class="section-header">
+        <div class="segmented-control" role="tablist" aria-label="Справочники и сотрудники">
+          <button type="button" class="seg-btn ${adminState.directorySubTab === 'users' ? 'active' : ''}" data-dir-subtab="users">
+            <i data-lucide="users"></i>
+            <span>Сотрудники и роли</span>
+          </button>
+          <button type="button" class="seg-btn ${adminState.directorySubTab === 'classes' ? 'active' : ''}" data-dir-subtab="classes">
+            <i data-lucide="graduation-cap"></i>
+            <span>Классы школы</span>
+          </button>
         </div>
 
-        <form id="addUserForm">
-          <div class="form-grid-3">
-            <div class="form-group">
-              <label for="usrFullName">ФИО сотрудника</label>
-              <input id="usrFullName" name="fullName" type="text" class="input" placeholder="Иванова Мария Петровна" required />
-            </div>
-            <div class="form-group">
-              <label for="usrLogin">Логин</label>
-              <input id="usrLogin" name="login" type="text" class="input" placeholder="m.ivanova" required />
-            </div>
-            <div class="form-group">
-              <label for="usrDepartment">Кафедра</label>
-              <input id="usrDepartment" name="department" type="text" class="input" placeholder="Филология" required />
-            </div>
-            <div class="form-group">
-              <label for="usrStage">Звено</label>
-              <select id="usrStage" name="stage" class="select" required>
-                <option value="Младшая школа">Младшая школа</option>
-                <option value="Старшая школа">Старшая школа</option>
-                <option value="Оба звена">Оба звена</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="usrRole">Роль</label>
-              <select id="usrRole" name="role" class="select" required>
-                <option value="teacher">Учитель (teacher)</option>
-                <option value="org_admin">Замдиректора по орг. части (org_admin)</option>
-                <option value="director">Директор (director)</option>
-                <option value="admin">Админ (admin)</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="usrPin">Временный PIN-код</label>
-              <input id="usrPin" name="pin" type="password" inputmode="numeric" minlength="4" class="input" placeholder="От 4 цифр (6 для рук. ролей)" required />
-            </div>
-          </div>
-          <div class="form-actions">
-            <button type="submit" class="btn btn-primary">
-              <i data-lucide="user-plus"></i>
-              <span>Создать сотрудника</span>
-            </button>
-          </div>
-        </form>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="reset-all-caches">
+          <i data-lucide="refresh-ccw"></i>
+          <span>Синхронизировать и очистить локальный кэш</span>
+        </button>
       </div>
 
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
+      ${adminState.directorySubTab === 'classes' ? renderClassesSubTabHtml() : renderUsersSubTabHtml()}
+    </div>
+  `;
+
+  if (adminState.directorySubTab === 'users') {
+    renderUsersListOnly();
+  }
+}
+
+function renderUsersSubTabHtml() {
+  return `
+    <div class="card">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Добавить сотрудника</h2>
+          <p class="section-subtitle">4 роли доступа, звено учителя и безопасное хеширование PIN</p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="open-dir-excel-import">
+          <i data-lucide="file-spreadsheet"></i>
+          <span>Импорт списка учителей и классов из Excel (.xlsx)</span>
+        </button>
+      </div>
+
+      <form id="addUserForm">
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label for="usrFullName">ФИО сотрудника</label>
+            <input id="usrFullName" name="fullName" type="text" class="input" placeholder="Иванова Мария Петровна" required />
+          </div>
+          <div class="form-group">
+            <label for="usrLogin">Логин</label>
+            <input id="usrLogin" name="login" type="text" class="input" placeholder="m.ivanova" required />
+          </div>
+          <div class="form-group">
+            <label for="usrDepartment">Кафедра</label>
+            <input id="usrDepartment" name="department" type="text" class="input" placeholder="Филология" required />
+          </div>
+          <div class="form-group">
+            <label for="usrStage">Звено</label>
+            <select id="usrStage" name="stage" class="select" required>
+              <option value="Младшая школа">Младшая школа</option>
+              <option value="Старшая школа">Старшая школа</option>
+              <option value="Оба звена">Оба звена</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="usrRole">Роль</label>
+            <select id="usrRole" name="role" class="select" required>
+              <option value="teacher">Учитель</option>
+              <option value="org_admin">Замдиректора по орг. части</option>
+              <option value="director">Директор</option>
+              <option value="admin">Админ</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="usrPin">PIN-код</label>
+            <div class="row-actions" style="flex-wrap: nowrap;">
+              <input id="usrPin" name="pin" type="password" inputmode="numeric" minlength="4" class="input" placeholder="4–6 цифр" required />
+              <button type="button" class="btn btn-secondary btn-sm" data-action="generate-user-pin" title="Сгенерировать случайный PIN">
+                <i data-lucide="wand-2"></i>
+                <span>Сгенерировать PIN</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">
+            <i data-lucide="user-plus"></i>
+            <span>Создать сотрудника</span>
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <div class="filters-bar" style="grid-template-columns: 2fr 1fr; margin-bottom: 0;">
+      <div class="input-icon-wrap">
+        <i data-lucide="search"></i>
+        <input id="adminUserSearch" type="text" class="input" placeholder="Поиск сотрудника по ФИО или логину..." value="${escapeHtml(adminState.userSearch)}" />
+      </div>
+      <select id="adminUserStageFilter" class="select">
+        <option value="">Все звенья</option>
+        <option value="Младшая школа" ${adminState.userStageFilter === 'Младшая школа' ? 'selected' : ''}>Младшая школа</option>
+        <option value="Старшая школа" ${adminState.userStageFilter === 'Старшая школа' ? 'selected' : ''}>Старшая школа</option>
+        <option value="Оба звена" ${adminState.userStageFilter === 'Оба звена' ? 'selected' : ''}>Оба звена</option>
+      </select>
+    </div>
+
+    <div id="adminUsersListWrap" class="table-wrap"></div>
+  `;
+}
+
+function renderUsersListOnly() {
+  const wrap = document.getElementById('adminUsersListWrap');
+  if (!wrap) return;
+
+  const filtered = adminState.users.filter((u) => {
+    if (String(u.status) === 'Archived') return false;
+    if (adminState.userStageFilter && String(u.stage || '') !== adminState.userStageFilter) return false;
+    if (adminState.userSearch) {
+      const hay = `${u.full_name} ${u.login} ${u.department}`.toLowerCase();
+      if (!hay.includes(adminState.userSearch)) return false;
+    }
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    wrap.innerHTML = '<div class="empty-state">Сотрудники по фильтру не найдены.</div>';
+    return;
+  }
+
+  wrap.innerHTML = `
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Сотрудник</th>
+          <th>Логин</th>
+          <th>Кафедра / Звено</th>
+          <th>Роль</th>
+          <th>Статус</th>
+          <th>Действия</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${filtered.map((u) => {
+          const isActive = u.status === 'Active';
+          const roleText = (u.roles || []).map(getRoleLabel).join(', ');
+          return `
             <tr>
-              <th>Сотрудник</th>
-              <th>Логин</th>
-              <th>Кафедра / Звено</th>
-              <th>Роль</th>
-              <th>Статус</th>
-              <th>Действия</th>
+              <td class="td-primary">
+                <div class="cell-title">${escapeHtml(u.full_name)}</div>
+                <div class="cell-sub">${escapeHtml(u.user_id)}</div>
+              </td>
+              <td data-label="Логин">${escapeHtml(u.login || '—')}</td>
+              <td data-label="Кафедра / Звено">
+                <div>${escapeHtml(u.department || '—')}</div>
+                <div class="cell-sub">${escapeHtml(u.stage || '—')}</div>
+              </td>
+              <td data-label="Роль">
+                <span class="badge badge-neutral">${escapeHtml(roleText)}</span>
+              </td>
+              <td data-label="Статус">
+                <span class="badge ${isActive ? 'badge-done' : 'badge-danger'}">
+                  ${isActive ? 'Active' : 'Blocked'}
+                </span>
+              </td>
+              <td data-label="Действия">
+                <div class="row-actions">
+                  <button type="button" class="btn btn-secondary btn-sm"
+                    data-action="open-edit-user"
+                    data-user-id="${escapeHtml(u.user_id)}">
+                    <i data-lucide="pencil"></i>
+                    <span>Редактировать</span>
+                  </button>
+                  <button type="button" class="btn btn-ghost btn-sm"
+                    data-action="delete-user"
+                    data-user-id="${escapeHtml(u.user_id)}"
+                    data-user-name="${escapeHtml(u.full_name)}">
+                    <i data-lucide="trash-2"></i>
+                    <span>Удалить</span>
+                  </button>
+                </div>
+              </td>
             </tr>
-          </thead>
-          <tbody>
-            ${adminState.users.map((u) => {
-              const isActive = u.status === 'Active';
-              const nextStatus = isActive ? 'Blocked' : 'Active';
-              const roleText = (u.roles || []).map(getRoleLabel).join(', ');
-              return `
-                <tr>
-                  <td class="td-primary">
-                    <div class="cell-title">${escapeHtml(u.full_name)}</div>
-                    <div class="cell-sub">${escapeHtml(u.user_id)}</div>
-                  </td>
-                  <td data-label="Логин">${escapeHtml(u.login || '—')}</td>
-                  <td data-label="Кафедра / Звено">
-                    <div>${escapeHtml(u.department || '—')}</div>
-                    <div class="cell-sub">${escapeHtml(u.stage || '—')}</div>
-                  </td>
-                  <td data-label="Роль">
-                    <span class="badge badge-neutral">${escapeHtml(roleText)}</span>
-                  </td>
-                  <td data-label="Статус">
-                    <span class="badge ${isActive ? 'badge-done' : 'badge-danger'}">
-                      ${isActive ? 'Active' : 'Blocked'}
-                    </span>
-                  </td>
-                  <td data-label="Действия">
-                    <div class="row-actions">
-                      <button type="button" class="btn btn-secondary btn-sm"
-                        data-action="toggle-user-status"
-                        data-user-id="${escapeHtml(u.user_id)}"
-                        data-next-status="${escapeHtml(nextStatus)}">
-                        <i data-lucide="${isActive ? 'lock' : 'unlock'}"></i>
-                        <span>${isActive ? 'Заблокировать' : 'Активировать'}</span>
-                      </button>
-                      <button type="button" class="btn btn-secondary btn-sm"
-                        data-action="open-reset-pin"
-                        data-user-id="${escapeHtml(u.user_id)}"
-                        data-user-name="${escapeHtml(u.full_name)}">
-                        <i data-lucide="key-round"></i>
-                        <span>Сбросить PIN</span>
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
-        </table>
-      </div>
+          `;
+        }).join('')}
+      </tbody>
+    </table>
+  `;
+  renderIcons();
+}
 
-      <div class="card">
-        <div class="section-header">
-          <div>
-            <h2 class="section-title">Справочник классов</h2>
-            <p class="section-subtitle">Классы и звенья школы (без персональных данных учеников)</p>
-          </div>
+function renderClassesSubTabHtml() {
+  const juniorClasses = adminState.classes.filter((c) => c.stage === 'Младшая школа');
+  const seniorClasses = adminState.classes.filter((c) => c.stage === 'Старшая школа');
+
+  const renderGroup = (title, items) => `
+    <div class="card">
+      <div class="section-header">
+        <div>
+          <h3 class="section-title">${escapeHtml(title)} (${items.length})</h3>
         </div>
-
-        <form id="addClassForm">
-          <div class="form-grid">
-            <div class="form-group">
-              <label for="clsName">Название класса</label>
-              <input id="clsName" name="name" type="text" class="input" placeholder="Например: 5 «А»" required />
-            </div>
-            <div class="form-group">
-              <label for="clsStage">Звено</label>
-              <select id="clsStage" name="stage" class="select" required>
-                <option value="Младшая школа">Младшая школа</option>
-                <option value="Старшая школа">Старшая школа</option>
-              </select>
-            </div>
-          </div>
-          <div class="form-actions">
-            <button type="submit" class="btn btn-primary">
-              <i data-lucide="plus"></i>
-              <span>Добавить класс</span>
-            </button>
-          </div>
-        </form>
-
-        <div class="table-wrap" style="margin-top: 16px;">
+      </div>
+      ${items.length === 0 ? '<p class="section-subtitle">Классов в этом звене пока нет.</p>' : `
+        <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
@@ -741,11 +875,7 @@ function renderAdminUsersTab() {
               </tr>
             </thead>
             <tbody>
-              ${adminState.classes.length === 0 ? `
-                <tr>
-                  <td colspan="3" class="empty-state">Справочник классов пока пуст.</td>
-                </tr>
-              ` : adminState.classes.map((cls) => `
+              ${items.map((cls) => `
                 <tr>
                   <td class="td-primary">
                     <div class="cell-title">${escapeHtml(cls.name)}</div>
@@ -755,18 +885,70 @@ function renderAdminUsersTab() {
                     <span class="badge badge-neutral">${escapeHtml(cls.stage)}</span>
                   </td>
                   <td data-label="Действия">
-                    <button type="button" class="btn btn-ghost btn-sm" data-action="delete-class" data-class-id="${escapeHtml(cls.class_id)}">
-                      <i data-lucide="trash-2"></i>
-                      <span>Удалить</span>
-                    </button>
+                    <div class="row-actions">
+                      <button type="button" class="btn btn-secondary btn-sm" data-action="open-edit-class" data-class-id="${escapeHtml(cls.class_id)}">
+                        <i data-lucide="pencil"></i>
+                        <span>Редактировать</span>
+                      </button>
+                      <button type="button" class="btn btn-ghost btn-sm" data-action="delete-class" data-class-id="${escapeHtml(cls.class_id)}">
+                        <i data-lucide="trash-2"></i>
+                        <span>Удалить</span>
+                      </button>
+                    </div>
                   </td>
                 </tr>
               `).join('')}
             </tbody>
           </table>
         </div>
-      </div>
+      `}
     </div>
+  `;
+
+  return `
+    <div class="card">
+      <div class="section-header">
+        <div>
+          <h2 class="section-title">Быстрое добавление класса</h2>
+          <p class="section-subtitle">Добавляйте классы по одному или сразу целую параллель</p>
+        </div>
+        <button type="button" class="btn btn-secondary" data-action="open-parallel-modal">
+          <i data-lucide="layers"></i>
+          <span>Быстро создать параллель</span>
+        </button>
+      </div>
+
+      <form id="addClassForm">
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="clsName">Название класса</label>
+            <input id="clsName" name="name" type="text" class="input" placeholder="Например: 1 «А» или 10 «Б»" required />
+          </div>
+          <div class="form-group">
+            <label>Звено</label>
+            <div class="weekday-chips">
+              <label class="weekday-chip">
+                <input type="radio" name="stage" value="Младшая школа" checked />
+                <span>Младшая школа</span>
+              </label>
+              <label class="weekday-chip">
+                <input type="radio" name="stage" value="Старшая школа" />
+                <span>Старшая школа</span>
+              </label>
+            </div>
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">
+            <i data-lucide="plus"></i>
+            <span>Добавить класс</span>
+          </button>
+        </div>
+      </form>
+    </div>
+
+    ${renderGroup('Младшая школа', juniorClasses)}
+    ${renderGroup('Старшая школа', seniorClasses)}
   `;
 }
 
@@ -1377,5 +1559,267 @@ async function handleExcelUploadValid() {
       btn.innerHTML = '<i data-lucide="check-circle-2"></i><span>Загрузить корректные мероприятия</span>';
       renderIcons();
     }
+  }
+}
+
+// === Расширенный CRUD сотрудников, классов, параллелей, сброс кэша и импорт справочников ===
+
+function openEditUserModal(userId) {
+  const user = adminState.users.find((u) => u.user_id === userId);
+  if (!user) return;
+
+  document.getElementById('editUserId').value = user.user_id;
+  document.getElementById('editUserIdLabel').textContent = `${user.user_id} • ${user.login || ''}`;
+  document.getElementById('editUserFullName').value = user.full_name || '';
+  document.getElementById('editUserDepartment').value = user.department || '';
+  document.getElementById('editUserStage').value = user.stage || 'Младшая школа';
+  document.getElementById('editUserRole').value = (user.roles && user.roles[0]) || 'teacher';
+  document.getElementById('editUserStatus').value = user.status === 'Blocked' ? 'Blocked' : 'Active';
+  document.getElementById('editUserNewPin').value = '';
+
+  openModal('editUserModal');
+  renderIcons();
+}
+
+async function handleEditUserSubmit(form) {
+  const fd = new FormData(form);
+  const payload = {
+    user_id: fd.get('user_id'),
+    fullName: fd.get('fullName'),
+    department: fd.get('department'),
+    stage: fd.get('stage'),
+    role: fd.get('role'),
+    status: fd.get('status')
+  };
+  const newPin = String(fd.get('newPin') || '').trim();
+  if (newPin) payload.newPin = newPin;
+
+  try {
+    await apiRequest('updateUser', payload);
+    showToast('Данные сотрудника обновлены.', 'success');
+    closeModal('editUserModal');
+    if (onRefreshAll) await onRefreshAll();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleDeleteUser(userId, userName) {
+  if (!userId) return;
+  if (!window.confirm(`Удалить сотрудника «${userName || userId}»? Активные сессии будут завершены.`)) {
+    return;
+  }
+  try {
+    await apiRequest('deleteUser', { user_id: userId });
+    showToast('Сотрудник переведён в архив.', 'success');
+    if (onRefreshAll) await onRefreshAll();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+function openEditClassModal(classId) {
+  const cls = adminState.classes.find((c) => c.class_id === classId);
+  if (!cls) return;
+
+  document.getElementById('editClassId').value = cls.class_id;
+  document.getElementById('editClassName').value = cls.name || '';
+  document.getElementById('editClassStage').value = cls.stage || 'Младшая школа';
+
+  openModal('editClassModal');
+  renderIcons();
+}
+
+async function handleEditClassSubmit(form) {
+  const fd = new FormData(form);
+  try {
+    await apiRequest('updateClass', {
+      class_id: fd.get('class_id'),
+      name: fd.get('name'),
+      stage: fd.get('stage')
+    });
+    showToast('Класс обновлён.', 'success');
+    closeModal('editClassModal');
+    if (onRefreshAll) await onRefreshAll();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleParallelClassSubmit(form) {
+  const fd = new FormData(form);
+  const grade = String(fd.get('grade') || '').trim();
+  const stage = String(fd.get('stage') || '').trim();
+  const letters = fd.getAll('letters').map((l) => String(l).trim()).filter(Boolean);
+
+  if (!grade || letters.length === 0) {
+    showToast('Укажите номер параллели и выберите хотя бы одну букву.', 'warn');
+    return;
+  }
+
+  const classesArray = letters.map((letter) => ({
+    name: `${grade} «${letter}»`,
+    stage
+  }));
+
+  try {
+    const res = await apiRequest('bulkCreateClasses', { classesArray });
+    showToast(`Создано классов в параллели: ${res.data.count}`, 'success');
+    form.reset();
+    closeModal('parallelClassModal');
+    if (onRefreshAll) await onRefreshAll();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleResetAllCaches() {
+  try {
+    await apiRequest('resetServerCache', {});
+    clearAllLocalCaches();
+    showToast('Локальный и серверный кэш очищены. Обновление данных...', 'success');
+    if (onRefreshAll) await onRefreshAll();
+  } catch (err) {
+    showToast(err.message || 'Не удалось сбросить кэш.', 'error');
+  }
+}
+
+function openDirectoryExcelModal() {
+  adminState.dirParsedUsers = [];
+  adminState.dirParsedClasses = [];
+  const input = document.getElementById('directoryExcelInput');
+  const label = document.getElementById('directoryExcelLabel');
+  const bar = document.getElementById('directoryPreviewBar');
+  const btn = document.getElementById('directoryUploadBtn');
+
+  if (input) input.value = '';
+  if (label) label.textContent = 'Листы «Сотрудники» и «Классы» будут проверены автоматически';
+  if (bar) bar.classList.add('hidden');
+  if (btn) {
+    btn.classList.add('hidden');
+    btn.disabled = true;
+  }
+  openModal('excelDirectoryImportModal');
+  renderIcons();
+}
+
+function handleDownloadDirectoryTemplate() {
+  if (!window.XLSX) {
+    showToast('Библиотека Excel (SheetJS) ещё загружается.', 'warn');
+    return;
+  }
+
+  const usersSheetRows = [
+    ['ФИО', 'Логин', 'Кафедра', 'Звено (Младшая школа / Старшая школа / Оба звена)', 'Роль (teacher / org_admin / director / admin)', 'PIN-код'],
+    ['Иванова Мария Петровна', 'm.ivanova', 'Филология', 'Старшая школа', 'teacher', '1234'],
+    ['Ахмедова Дилноза Рустамовна', 'd.akhmedova', 'Начальные классы', 'Младшая школа', 'teacher', '5678']
+  ];
+  const classesSheetRows = [
+    ['Название класса', 'Звено (Младшая школа / Старшая школа)'],
+    ['1 «А»', 'Младшая школа'],
+    ['5 «Б»', 'Старшая школа']
+  ];
+
+  const wb = window.XLSX.utils.book_new();
+  const wsUsers = window.XLSX.utils.aoa_to_sheet(usersSheetRows);
+  wsUsers['!cols'] = [{ wch: 30 }, { wch: 16 }, { wch: 20 }, { wch: 24 }, { wch: 20 }, { wch: 12 }];
+  const wsClasses = window.XLSX.utils.aoa_to_sheet(classesSheetRows);
+  wsClasses['!cols'] = [{ wch: 20 }, { wch: 24 }];
+
+  window.XLSX.utils.book_append_sheet(wb, wsUsers, 'Сотрудники');
+  window.XLSX.utils.book_append_sheet(wb, wsClasses, 'Классы');
+  window.XLSX.writeFile(wb, 'NGS_Sotrudniki_i_Klassy.xlsx');
+}
+
+async function handleDirectoryExcelSelected(e) {
+  const file = e.target.files?.[0];
+  if (!file || !window.XLSX) return;
+
+  const label = document.getElementById('directoryExcelLabel');
+  if (label) label.textContent = `Файл: ${file.name}`;
+
+  try {
+    const buf = await file.arrayBuffer();
+    const wb = window.XLSX.read(buf, { type: 'array' });
+
+    const parsedUsers = [];
+    if (wb.SheetNames.includes('Сотрудники')) {
+      const rows = window.XLSX.utils.sheet_to_json(wb.Sheets['Сотрудники'], { header: 1, defval: '' });
+      for (let i = 1; i < rows.length; i++) {
+        const r = rows[i];
+        const fullName = String(r[0] || '').trim();
+        const login = String(r[1] || '').trim();
+        const department = String(r[2] || 'Общая').trim();
+        const stage = String(r[3] || 'Младшая школа').trim();
+        const role = String(r[4] || 'teacher').trim().toLowerCase();
+        const pin = String(r[5] || '').trim();
+        if (fullName && login && pin) {
+          parsedUsers.push({ fullName, login, department, stage, role, pin });
+        }
+      }
+    }
+
+    const parsedClasses = [];
+    if (wb.SheetNames.includes('Классы')) {
+      const rows = window.XLSX.utils.sheet_to_json(wb.Sheets['Классы'], { header: 1, defval: '' });
+      for (let i = 1; i < rows.length; i++) {
+        const r = rows[i];
+        const name = String(r[0] || '').trim();
+        const stage = String(r[1] || '').trim();
+        if (name && (stage === 'Младшая школа' || stage === 'Старшая школа')) {
+          parsedClasses.push({ name, stage });
+        }
+      }
+    }
+
+    adminState.dirParsedUsers = parsedUsers;
+    adminState.dirParsedClasses = parsedClasses;
+
+    const bar = document.getElementById('directoryPreviewBar');
+    const btn = document.getElementById('directoryUploadBtn');
+    const total = parsedUsers.length + parsedClasses.length;
+
+    if (bar) {
+      bar.innerHTML = `
+        <span>Готово к импорту:</span>
+        <span class="badge badge-done">Сотрудников: ${parsedUsers.length}</span>
+        <span class="badge badge-progress">Классов: ${parsedClasses.length}</span>
+      `;
+      bar.classList.remove('hidden');
+    }
+    if (btn) {
+      btn.classList.toggle('hidden', total === 0);
+      btn.disabled = total === 0;
+    }
+  } catch (err) {
+    showToast('Ошибка чтения Excel: ' + err.message, 'error');
+  }
+}
+
+async function handleDirectoryUpload() {
+  const usersArr = adminState.dirParsedUsers;
+  const classesArr = adminState.dirParsedClasses;
+  if (usersArr.length === 0 && classesArr.length === 0) return;
+
+  const btn = document.getElementById('directoryUploadBtn');
+  if (btn) btn.disabled = true;
+
+  try {
+    let msgParts = [];
+    if (usersArr.length > 0) {
+      const uRes = await apiRequest('bulkCreateUsers', { usersArray: usersArr });
+      msgParts.push(`сотрудников: ${uRes.data.count}`);
+    }
+    if (classesArr.length > 0) {
+      const cRes = await apiRequest('bulkCreateClasses', { classesArray: classesArr });
+      msgParts.push(`классов: ${cRes.data.count}`);
+    }
+    showToast(`Импортировано (${msgParts.join(', ')}).`, 'success');
+    closeModal('excelDirectoryImportModal');
+    if (onRefreshAll) await onRefreshAll();
+  } catch (err) {
+    showToast(err.message || 'Ошибка импорта справочников.', 'error');
+  } finally {
+    if (btn) btn.disabled = false;
   }
 }
