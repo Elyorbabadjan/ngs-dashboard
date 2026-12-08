@@ -532,7 +532,7 @@ function renderSidebarDepartments() {
 
   const allBtnHtml = `
     <button type="button" class="sidebar-item ${activeDept === '' ? 'active' : ''}" data-dept-filter="">
-      <span class="dept-dot" style="background: #111827;"></span>
+      <span class="dept-dot" style="background: #1E293B;"></span>
       <span>Все кафедры</span>
     </button>
   `;

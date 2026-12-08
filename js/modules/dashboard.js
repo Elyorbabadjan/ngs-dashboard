@@ -73,7 +73,6 @@ let state = {
   activeRole: 'teacher',
   currentUser: null,
   activeNav: 'overview',
-  calendarMode: 'week', // 'week' | 'month'
   anchorDate: new Date(),
   filters: {
     search: '',
@@ -164,14 +163,6 @@ export function initDashboardModule(refreshCallback) {
         const evId = prepBtn.getAttribute('data-event-id');
         const prepDate = prepBtn.getAttribute('data-prep-date');
         handleCompletePrepStep(evId, prepDate, true);
-        return;
-      }
-
-      const calModeBtn = e.target.closest('[data-cal-mode]');
-      if (calModeBtn) {
-        state.calendarMode = calModeBtn.getAttribute('data-cal-mode');
-        renderCalendarSection();
-        renderIcons();
         return;
       }
 
@@ -692,16 +683,8 @@ function renderCalendarSection() {
 
   const occByDate = expandEventsForCalendar(filteredEvents);
   const todayIso = toIsoDate(new Date());
-  const periodTitle = state.calendarMode === 'week'
-    ? getWeekPeriodLabel(state.anchorDate)
-    : `${MONTH_NAMES_NOM[state.anchorDate.getMonth()]} ${state.anchorDate.getFullYear()}`;
-
-  const prevLabel = state.calendarMode === 'week' ? 'Пред. неделя' : 'Пред. месяц';
-  const nextLabel = state.calendarMode === 'week' ? 'След. неделя' : 'След. месяц';
-
-  const bodyHtml = state.calendarMode === 'week'
-    ? renderWeekGrid(occByDate, todayIso)
-    : renderMonthGrid(occByDate, todayIso);
+  const periodTitle = `${MONTH_NAMES_NOM[state.anchorDate.getMonth()]} ${state.anchorDate.getFullYear()}`;
+  const bodyHtml = renderMonthGrid(occByDate, todayIso);
 
   target.innerHTML = `
     <div class="calendar-shell">
@@ -709,19 +692,14 @@ function renderCalendarSection() {
         <div class="calendar-nav">
           <button type="button" class="btn btn-secondary btn-sm" data-cal-nav="prev">
             <i data-lucide="chevron-left"></i>
-            <span>${prevLabel}</span>
+            <span>Пред. месяц</span>
           </button>
           <button type="button" class="btn btn-secondary btn-sm" data-cal-nav="today">Сегодня</button>
           <button type="button" class="btn btn-secondary btn-sm" data-cal-nav="next">
-            <span>${nextLabel}</span>
+            <span>След. месяц</span>
             <i data-lucide="chevron-right"></i>
           </button>
           <span class="calendar-period-title">${escapeHtml(periodTitle)}</span>
-        </div>
-
-        <div class="segmented-control">
-          <button type="button" class="seg-btn ${state.calendarMode === 'week' ? 'active' : ''}" data-cal-mode="week">Неделя</button>
-          <button type="button" class="seg-btn ${state.calendarMode === 'month' ? 'active' : ''}" data-cal-mode="month">Месяц</button>
         </div>
       </div>
 
@@ -1068,9 +1046,6 @@ function handleCalendarNavigation(direction) {
   const current = new Date(state.anchorDate.getTime());
   if (direction === 'today') {
     state.anchorDate = new Date();
-  } else if (state.calendarMode === 'week') {
-    current.setDate(current.getDate() + (direction === 'prev' ? -7 : 7));
-    state.anchorDate = current;
   } else {
     current.setMonth(current.getMonth() + (direction === 'prev' ? -1 : 1));
     state.anchorDate = current;
@@ -1086,13 +1061,12 @@ function getHolidayByDate(iso) {
 
 function renderCellHoverAction(iso, isSunday, holiday) {
   if (state.activeRole === 'admin') {
-    const label = holiday ? 'Выходной' : 'Выходной';
+    const titleText = holiday ? 'Снять выходной' : 'Назначить выходной';
     return `
       <button type="button" class="cal-cell-action cal-cell-action-holiday ${holiday ? 'is-active' : ''}"
         data-action="open-holiday-modal" data-date="${escapeHtml(iso)}"
-        title="${holiday ? 'Изменить или отменить выходной' : 'Назначить выходной день'}">
+        title="${titleText}" aria-label="${titleText}">
         <i data-lucide="flag"></i>
-        <span>${label}</span>
       </button>
     `;
   }
@@ -1106,39 +1080,6 @@ function renderCellHoverAction(iso, isSunday, holiday) {
     `;
   }
   return '';
-}
-
-function renderWeekGrid(occByDate, todayIso) {
-  const monday = getMonday(state.anchorDate);
-  const colsHtml = [];
-  const isAdmin = state.activeRole === 'admin';
-
-  for (let i = 0; i < 6; i++) {
-    const dayDate = new Date(monday.getTime());
-    dayDate.setDate(monday.getDate() + i);
-    const iso = toIsoDate(dayDate);
-    const dayOccs = occByDate[iso] || [];
-    const isToday = iso === todayIso;
-    const holiday = getHolidayByDate(iso);
-
-    colsHtml.push(`
-      <div class="cal-day-col ${isToday ? 'is-today' : ''} ${holiday ? 'is-holiday' : ''}">
-        <div class="cal-day-head">
-          <div class="cal-day-head-info">
-            <span class="cal-day-name">${WEEKDAY_SHORT[i]}</span>
-            <span class="cal-day-num">${dayDate.getDate()} ${MONTH_NAMES_GEN[dayDate.getMonth()]}</span>
-          </div>
-          ${renderCellHoverAction(iso, false, holiday)}
-        </div>
-        <div class="cal-day-body">
-          ${holiday ? `<div class="cal-holiday-badge" title="${escapeHtml(holiday.title)}"><i data-lucide="flag"></i><span>Выходной: ${escapeHtml(holiday.title)}</span></div>` : ''}
-          ${dayOccs.map((occ) => renderCalendarOccCard(occ)).join('')}
-        </div>
-      </div>
-    `);
-  }
-
-  return `<div class="calendar-week-grid">${colsHtml.join('')}</div>`;
 }
 
 function renderMonthGrid(occByDate, todayIso) {
@@ -1167,7 +1108,12 @@ function renderMonthGrid(occByDate, todayIso) {
           <div class="cal-month-date">${cursor.getDate()}</div>
           ${!isOutside ? renderCellHoverAction(iso, isSunday, holiday) : ''}
         </div>
-        ${holiday ? `<div class="cal-holiday-badge cal-holiday-badge-sm" title="${escapeHtml(holiday.title)}">Выходной: ${escapeHtml(holiday.title)}</div>` : ''}
+        ${holiday ? `
+          <div class="cal-holiday-card">
+            <div class="cal-holiday-label">Выходной</div>
+            <div class="cal-holiday-title">${escapeHtml(holiday.title)}</div>
+          </div>
+        ` : ''}
         ${dayOccs.map((occ) => renderCalendarOccCard(occ)).join('')}
       </div>
     `);
@@ -1225,13 +1171,6 @@ function toIsoDate(date) {
     String(date.getMonth() + 1).padStart(2, '0'),
     String(date.getDate()).padStart(2, '0')
   ].join('-');
-}
-
-function getWeekPeriodLabel(anchor) {
-  const mon = getMonday(anchor);
-  const sat = new Date(mon.getTime());
-  sat.setDate(mon.getDate() + 5);
-  return `${mon.getDate()} ${MONTH_NAMES_GEN[mon.getMonth()]} — ${sat.getDate()} ${MONTH_NAMES_GEN[sat.getMonth()]} ${sat.getFullYear()}`;
 }
 
 // === Создание классного мероприятия учителем (с проверкой блокировки дат) ===
