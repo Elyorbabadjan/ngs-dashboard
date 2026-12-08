@@ -1151,6 +1151,12 @@ function handleAddEvent(payload) {
   }
   input.category = cat;
 
+  const respCheck = String(input.responsible_id || input.responsible || '').trim();
+  const asstCheck = String(input.assistant_id || '').trim();
+  if (respCheck && asstCheck && respCheck === asstCheck) {
+    return { ok: false, code: 400, error: 'Ответственный и учитель-помощник не могут быть одним и тем же сотрудником.' };
+  }
+
   const lock = LockService.getScriptLock();
   lock.waitLock(CONFIG.LOCK_WAIT_MS);
 
@@ -1431,6 +1437,16 @@ function handleUpdateEvent(payload) {
 
     if (Object.keys(updates).length === 0) {
       return { ok: false, code: 400, error: 'Нет полей для обновления.' };
+    }
+
+    const finalResp = updates.Responsible_ID !== undefined
+      ? updates.Responsible_ID
+      : String(existing.Responsible_ID || '').trim();
+    const finalAsst = updates.Assistant_ID !== undefined
+      ? updates.Assistant_ID
+      : String(existing.Assistant_ID || '').trim();
+    if (finalResp && finalAsst && finalResp === finalAsst) {
+      return { ok: false, code: 400, error: 'Ответственный и учитель-помощник не могут быть одним и тем же сотрудником.' };
     }
 
     updates.Updated_At = formatTimestamp(new Date());

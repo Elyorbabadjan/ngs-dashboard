@@ -679,7 +679,45 @@ function renderAdminPlansTab() {
 
   if (adminState.constructorMode === 'project' && isAdmin) {
     renderProjectTypeSection();
+    bindProjectAssigneeAssistantPair();
   }
+  initCustomDropdowns(container);
+}
+
+function bindProjectAssigneeAssistantPair() {
+  const respSelect = document.getElementById('prjResponsible');
+  const asstSelect = document.getElementById('prjAssistant');
+  if (!respSelect || !asstSelect) return;
+
+  const syncPair = (changedSource) => {
+    const respVal = String(respSelect.value || '').trim();
+    const asstVal = String(asstSelect.value || '').trim();
+    if (changedSource === 'responsible' && respVal && asstVal === respVal) {
+      asstSelect.value = '';
+    } else if (changedSource === 'assistant' && asstVal && respVal === asstVal) {
+      asstSelect.value = '';
+      showToast('Ответственный и учитель-помощник не могут быть одним и тем же сотрудником.', 'warn');
+    }
+
+    const activeResp = String(respSelect.value || '').trim();
+    const activeAsst = String(asstSelect.value || '').trim();
+    Array.from(asstSelect.options).forEach((opt) => {
+      const hide = Boolean(opt.value && activeResp && opt.value === activeResp);
+      opt.hidden = hide;
+      opt.disabled = hide;
+    });
+    Array.from(respSelect.options).forEach((opt) => {
+      const hide = Boolean(opt.value && activeAsst && opt.value === activeAsst);
+      opt.hidden = hide;
+      opt.disabled = hide;
+    });
+    syncCustomDropdown(respSelect);
+    syncCustomDropdown(asstSelect);
+  };
+
+  respSelect.addEventListener('change', () => syncPair('responsible'));
+  asstSelect.addEventListener('change', () => syncPair('assistant'));
+  syncPair('init');
 }
 
 function renderSchoolConstructorHtml() {
@@ -687,11 +725,11 @@ function renderSchoolConstructorHtml() {
     <form id="schoolEventForm">
       <div class="form-grid-3">
         <div class="form-group">
-          <label for="schTitle">Название школьного мероприятия</label>
+          <label>Название школьного мероприятия</label>
           <input id="schTitle" name="short_title" type="text" class="input" placeholder="Например: День учителя" required />
         </div>
         <div class="form-group">
-          <label for="schScope">Охват звена</label>
+          <label>Охват звена</label>
           <select id="schScope" name="scope" class="select" required>
             <option value="all">Вся школа</option>
             <option value="junior">Младшая школа</option>
@@ -699,17 +737,17 @@ function renderSchoolConstructorHtml() {
           </select>
         </div>
         <div class="form-group">
-          <label for="schResponsible">Ответственное лицо</label>
+          <label>Ответственное лицо</label>
           <select id="schResponsible" name="responsible_id" class="select" required>
             ${getResponsibleOptionsHtml()}
           </select>
         </div>
         <div class="form-group">
-          <label for="schStartDate">Дата начала</label>
+          <label>Дата начала</label>
           <input id="schStartDate" name="start_date" type="date" class="input" required />
         </div>
         <div class="form-group">
-          <label for="schEndDate">Дата окончания (для 1 дня — та же)</label>
+          <label>Дата окончания (для 1 дня — та же)</label>
           <input id="schEndDate" name="end_date" type="date" class="input" />
         </div>
       </div>
@@ -728,23 +766,23 @@ function renderProjectConstructorHtml() {
     <form id="projectEventForm">
       <div class="form-grid-3">
         <div class="form-group">
-          <label for="prjTitle">Название проекта</label>
+          <label>Название проекта</label>
           <input id="prjTitle" name="short_title" type="text" class="input" placeholder="Например: Научная выставка" required />
         </div>
         <div class="form-group">
-          <label for="prjClass">Класс (опционально)</label>
+          <label>Класс (опционально)</label>
           <select id="prjClass" name="class_id" class="select">
             ${getClassOptionsHtml()}
           </select>
         </div>
         <div class="form-group">
-          <label for="prjResponsible">Ответственный учитель</label>
+          <label>Ответственный учитель</label>
           <select id="prjResponsible" name="responsible_id" class="select" required>
             ${getResponsibleOptionsHtml()}
           </select>
         </div>
         <div class="form-group">
-          <label for="prjAssistant">Учитель-помощник (опционально)</label>
+          <label>Учитель-помощник (опционально)</label>
           <select id="prjAssistant" name="assistant_id" class="select">
             ${getResponsibleOptionsHtml('', 'Без помощника')}
           </select>
@@ -784,7 +822,7 @@ function renderProjectTypeSection() {
     box.innerHTML = `
       <div class="form-grid" style="margin-top: 8px;">
         <div class="form-group">
-          <label for="prjShortDate">Дата проведения (1 свободный день)</label>
+          <label>Дата проведения (1 свободный день)</label>
           <input id="prjShortDate" name="date" type="date" class="input" required />
         </div>
       </div>
@@ -796,11 +834,11 @@ function renderProjectTypeSection() {
     <div style="margin-top: 10px; padding: 16px; border: 1px solid var(--border-hairline); border-radius: var(--radius-sm); background: var(--bg-subtle);">
       <div class="form-grid">
         <div class="form-group">
-          <label for="prjStartDate">Дата начала периода</label>
+          <label>Дата начала периода</label>
           <input id="prjStartDate" name="start_date" type="date" class="input" required />
         </div>
         <div class="form-group">
-          <label for="prjEndDate">Дата финальной сдачи</label>
+          <label>Дата финальной сдачи</label>
           <input id="prjEndDate" name="end_date" type="date" class="input" required />
         </div>
       </div>
@@ -940,21 +978,21 @@ function renderUsersSubTabHtml() {
       <form id="addUserForm">
         <div class="form-grid-3">
           <div class="form-group">
-            <label for="usrFullName">ФИО сотрудника</label>
+            <label>ФИО сотрудника</label>
             <input id="usrFullName" name="fullName" type="text" class="input" placeholder="Иванова Мария Петровна" required />
           </div>
           <div class="form-group">
-            <label for="usrLogin">Логин</label>
+            <label>Логин</label>
             <input id="usrLogin" name="login" type="text" class="input" placeholder="m.ivanova" required />
           </div>
           <div class="form-group">
-            <label for="usrDepartment">Кафедра</label>
+            <label>Кафедра</label>
             <select id="usrDepartment" name="department" class="select" required>
               ${FIXED_DEPARTMENTS.map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('')}
             </select>
           </div>
           <div class="form-group">
-            <label for="usrStage">Звено</label>
+            <label>Звено</label>
             <select id="usrStage" name="stage" class="select" required>
               <option value="Младшая школа">Младшая школа</option>
               <option value="Старшая школа">Старшая школа</option>
@@ -962,7 +1000,7 @@ function renderUsersSubTabHtml() {
             </select>
           </div>
           <div class="form-group">
-            <label for="usrRole">Роль</label>
+            <label>Роль</label>
             <select id="usrRole" name="role" class="select" required>
               <option value="teacher">Учитель</option>
               <option value="dept_head">Заведующий кафедрой</option>
@@ -971,7 +1009,7 @@ function renderUsersSubTabHtml() {
             </select>
           </div>
           <div class="form-group">
-            <label for="usrPin">PIN-код</label>
+            <label>PIN-код</label>
             <div class="row-actions" style="flex-wrap: nowrap;">
               <input id="usrPin" name="pin" type="password" inputmode="numeric" minlength="6" maxlength="6" class="input" placeholder="6 цифр" required />
               <button type="button" class="btn btn-secondary btn-sm" data-action="generate-user-pin" title="Сгенерировать случайный PIN">
@@ -1014,6 +1052,7 @@ function renderUsersSubTabHtml() {
     <div id="adminSelectedDeptBar" class="hidden"></div>
     <div id="adminUsersListWrap" class="table-wrap"></div>
   `;
+  initCustomDropdowns(container);
 }
 
 const STAFF_DEPARTMENT_ORDER = FIXED_DEPARTMENTS.slice();
@@ -1416,7 +1455,7 @@ function renderClassesSubTabHtml() {
       <form id="addClassForm">
         <div class="form-grid">
           <div class="form-group">
-            <label for="clsName">Название класса</label>
+            <label>Название класса</label>
             <input id="clsName" name="name" type="text" class="input" placeholder="Например: 1 «А» или 10 «Б»" required />
           </div>
           <div class="form-group">
@@ -1502,6 +1541,10 @@ async function handleAddProjectEvent(form) {
     responsible_id: fd.get('responsible_id'),
     assistant_id: fd.get('assistant_id') || ''
   };
+  if (payload.assistant_id && payload.assistant_id === payload.responsible_id) {
+    showToast('Ответственный и учитель-помощник не могут быть одним и тем же сотрудником.', 'warn');
+    return;
+  }
 
   if (projectType === 'short') {
     const singleDate = String(fd.get('date') || '').trim();

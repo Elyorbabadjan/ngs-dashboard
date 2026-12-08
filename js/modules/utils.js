@@ -462,7 +462,8 @@ function openCustomDropdownMenu(selectEl, triggerBtn) {
     const item = document.createElement('button');
     item.type = 'button';
     item.className = 'custom-dropdown-item';
-    const isSelected = opt.value === selectEl.value && opt.selected;
+    const isSelected = opt.value === selectEl.value;
+    if (opt.hidden) return null;
     if (isSelected) item.classList.add('is-selected');
     if (opt.disabled) item.disabled = true;
 
@@ -499,10 +500,14 @@ function openCustomDropdownMenu(selectEl, triggerBtn) {
       groupLabel.textContent = child.label || '';
       menu.appendChild(groupLabel);
       Array.from(child.children).forEach((opt) => {
-        if (opt.tagName === 'OPTION') menu.appendChild(buildOptionBtn(opt));
+        if (opt.tagName === 'OPTION') {
+          const btn = buildOptionBtn(opt);
+          if (btn) menu.appendChild(btn);
+        }
       });
     } else if (child.tagName === 'OPTION') {
-      menu.appendChild(buildOptionBtn(child));
+      const btn = buildOptionBtn(child);
+      if (btn) menu.appendChild(btn);
     }
   });
 
@@ -945,24 +950,40 @@ export function initCustomDatepickers(root = document) {
 
 // === Умный поиск сотрудника / класса (Combobox с автодополнением) ===
 
+export function syncSearchableCombobox(selectEl) {
+  if (!selectEl || !selectEl._applyCbVisual) return;
+  selectEl._applyCbVisual();
+}
+
 export function initSearchableCombobox(selectEl, config = {}) {
   if (!selectEl) return;
   const optsCfg = typeof config === 'string'
     ? { emptyLabel: config }
     : (config || {});
-  const emptyLabel = optsCfg.emptyLabel !== undefined ? optsCfg.emptyLabel : 'Без помощника';
-  const placeholder = optsCfg.placeholder || 'Начните вводить ФИО или кафедру...';
-  const allowEmpty = optsCfg.allowEmpty !== false;
+  selectEl._cbConfig = {
+    emptyLabel: optsCfg.emptyLabel !== undefined ? optsCfg.emptyLabel : 'Без помощника',
+    placeholder: optsCfg.placeholder || 'Начните вводить ФИО или кафедру...',
+    allowEmpty: optsCfg.allowEmpty !== false,
+    getExcludedValues: typeof optsCfg.getExcludedValues === 'function' ? optsCfg.getExcludedValues : null
+  };
 
   selectEl.setAttribute('data-native', 'true');
   selectEl.classList.add('custom-select-native');
   selectEl.setAttribute('tabindex', '-1');
 
-  const getOptionsData = () => Array.from(selectEl.options).map((opt) => ({
-    value: opt.value,
-    label: opt.textContent.trim(),
-    badge: opt.getAttribute('data-badge') || ''
-  }));
+  const getOptionsData = () => {
+    const cfg = selectEl._cbConfig || {};
+    const excluded = typeof cfg.getExcludedValues === 'function'
+      ? (cfg.getExcludedValues() || []).map((v) => String(v || '').trim()).filter(Boolean)
+      : [];
+    return Array.from(selectEl.options)
+      .filter((opt) => !opt.value || !excluded.includes(String(opt.value).trim()))
+      .map((opt) => ({
+        value: opt.value,
+        label: opt.textContent.trim(),
+        badge: opt.getAttribute('data-badge') || ''
+      }));
+  };
 
   const applySelectedVisual = (wrapperEl) => {
     const inputEl = wrapperEl.querySelector('.custom-combobox-input');
@@ -987,11 +1008,12 @@ export function initSearchableCombobox(selectEl, config = {}) {
 
   let wrapper = selectEl._comboboxWrapper;
   if (!wrapper || !wrapper.isConnected) {
+    const initCfg = selectEl._cbConfig || {};
     wrapper = document.createElement('div');
     wrapper.className = 'custom-combobox';
     wrapper.innerHTML = `
       <div class="custom-combobox-field">
-        <input type="text" class="input custom-combobox-input" placeholder="${escapeHtml(placeholder)}" autocomplete="off" />
+        <input type="text" class="input custom-combobox-input" placeholder="${escapeHtml(initCfg.placeholder || 'Начните вводить ФИО или кафедру...')}" autocomplete="off" />
         <span class="custom-combobox-badge hidden"></span>
         <button type="button" class="custom-combobox-clear hidden" aria-label="Сбросить выбор" title="Сбросить">×</button>
       </div>
@@ -1018,6 +1040,9 @@ export function initSearchableCombobox(selectEl, config = {}) {
     };
 
     const renderList = (query = '') => {
+      const cfg = selectEl._cbConfig || {};
+      const cbAllowEmpty = cfg.allowEmpty !== false;
+      const cbEmptyLabel = cfg.emptyLabel !== undefined ? cfg.emptyLabel : 'Без помощника';
       const q = String(query || '').trim().toLowerCase();
       const opts = getOptionsData();
       const filtered = q
@@ -1025,14 +1050,14 @@ export function initSearchableCombobox(selectEl, config = {}) {
             if (!o.value) return false;
             return o.label.toLowerCase().includes(q) || o.badge.toLowerCase().includes(q);
           })
-        : opts.filter((o) => allowEmpty || Boolean(o.value));
+        : opts.filter((o) => cbAllowEmpty || Boolean(o.value));
 
       if (filtered.length === 0) {
         menuEl.innerHTML = '<div class="combobox-empty">Ничего не найдено</div>';
       } else {
         menuEl.innerHTML = filtered.map((o) => {
-          const isSelected = o.value === selectEl.value && Boolean(o.value || allowEmpty);
-          const displayLabel = !o.value ? emptyLabel : o.label;
+          const isSelected = o.value === selectEl.value && Boolean(o.value || cbAllowEmpty);
+          const displayLabel = !o.value ? cbEmptyLabel : o.label;
           return `
             <button type="button" class="custom-dropdown-item ${isSelected ? 'is-selected' : ''}" data-cb-val="${escapeHtml(o.value)}">
               <span class="custom-dropdown-item-text">${highlightMatch(displayLabel, q)}</span>
@@ -1079,6 +1104,7 @@ export function initSearchableCombobox(selectEl, config = {}) {
     });
   }
 
+  selectEl._applyCbVisual = () => applySelectedVisual(wrapper);
   applySelectedVisual(wrapper);
   wrapper.querySelector('.custom-combobox-menu')?.classList.add('hidden');
 }

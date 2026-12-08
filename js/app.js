@@ -304,13 +304,6 @@ function bindGlobalEvents() {
     });
   }
 
-  const sidebarSearch = document.getElementById('sidebarSearchInput');
-  if (sidebarSearch) {
-    sidebarSearch.addEventListener('input', (e) => {
-      applyExternalFilters({ search: e.target.value });
-    });
-  }
-
   const roleSwitch = document.getElementById('roleSwitcher');
   if (roleSwitch) {
     roleSwitch.addEventListener('change', (e) => {
@@ -401,6 +394,7 @@ async function handleLoginSubmit(e) {
 
 async function enterApplication(user, isBootstrap, suppressPreloader = false) {
   appState.user = user;
+  document.documentElement.classList.add('has-session');
   const roles = Array.isArray(user.roles) && user.roles.length > 0 ? user.roles : ['teacher'];
   appState.activeRole = roles[0];
   restoreSavedRoute();
@@ -601,6 +595,7 @@ function showLoginScreen(message) {
   appState.users = [];
   appState.classes = [];
   appState.hasRenderedData = false;
+  document.documentElement.classList.remove('has-session');
   delete document.documentElement.dataset.appReady;
   clearSavedRoute();
 

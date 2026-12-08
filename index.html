@@ -14,13 +14,20 @@
   <link rel="apple-touch-icon" href="assets/icon.svg" />
   <link rel="icon" type="image/svg+xml" href="assets/icon.svg" />
 
-  <!-- Синхронная установка темы до загрузки CSS и отрисовки первого кадра -->
+  <!-- Синхронная установка темы и проверка сессии до загрузки CSS и отрисовки первого кадра -->
   <script>
     (function () {
       try {
         var savedTheme = localStorage.getItem('ngs_theme');
         if (savedTheme === 'dark' || savedTheme === 'light') {
           document.documentElement.setAttribute('data-theme', savedTheme);
+        }
+        var hasToken = Boolean(
+          sessionStorage.getItem('ngs_session_token') ||
+          localStorage.getItem('ngs_session_token')
+        );
+        if (hasToken) {
+          document.documentElement.classList.add('has-session');
         }
       } catch (e) {}
     })();
@@ -105,7 +112,7 @@
 
       <form id="loginForm" class="login-stagger-3" autocomplete="off">
         <div class="form-group">
-          <label for="loginInput">Логин сотрудника</label>
+          <label>Логин сотрудника</label>
           <div class="input-icon-wrap">
             <i data-lucide="user"></i>
             <input id="loginInput" name="login" type="text" class="input" placeholder="Введите логин" required autocomplete="username" />
@@ -113,7 +120,7 @@
         </div>
 
         <div class="form-group">
-          <label for="pinInput">PIN-код</label>
+          <label>PIN-код</label>
           <div class="input-icon-wrap">
             <i data-lucide="key-round"></i>
             <input id="pinInput" name="pin" type="password" inputmode="numeric" maxlength="32" class="input input-with-eye" placeholder="Введите пароль или PIN" required autocomplete="current-password" />
@@ -192,13 +199,6 @@
           </div>
         </button>
         <p class="brand-caption sidebar-caption">Единая школьная экосистема</p>
-
-        <div class="sidebar-search">
-          <div class="input-icon-wrap">
-            <i data-lucide="search"></i>
-            <input id="sidebarSearchInput" type="text" class="input" placeholder="Быстрый поиск..." />
-          </div>
-        </div>
       </div>
 
       <div class="sidebar-scroll">
@@ -310,7 +310,7 @@
           <div id="photoPreviewGrid" class="photo-preview-grid"></div>
         </div>
         <div class="form-group">
-          <label for="photoTeacherNote">Комментарий к отчёту (необязательно)</label>
+          <label>Комментарий к отчёту (необязательно)</label>
           <textarea id="photoTeacherNote" class="textarea" placeholder="Краткий итог мероприятия..."></textarea>
         </div>
         <div class="form-actions">
@@ -336,7 +336,7 @@
       <form id="bulkEventsForm">
         <div class="form-grid">
           <div class="form-group">
-            <label for="bulkCategory">Раздел</label>
+            <label>Раздел</label>
             <select id="bulkCategory" name="category" class="select" required>
               <option value="Школьные мероприятия">Школьные мероприятия</option>
               <option value="Мероприятия с классом">Мероприятия с классом</option>
@@ -344,20 +344,20 @@
             </select>
           </div>
           <div class="form-group">
-            <label for="bulkDepartment">Кафедра / Отдел</label>
+            <label>Кафедра / Отдел</label>
             <input id="bulkDepartment" name="department" type="text" class="input" placeholder="Например: Математика" required />
           </div>
           <div class="form-group">
-            <label for="bulkResponsibleSelect">Ответственный</label>
+            <label>Ответственный</label>
             <select id="bulkResponsibleSelect" name="responsible_id" class="select" required></select>
           </div>
           <div class="form-group">
-            <label for="bulkDate">Общий срок</label>
+            <label>Общий срок</label>
             <input id="bulkDate" name="date" type="date" class="input" required />
           </div>
         </div>
         <div class="form-group">
-          <label for="bulkTopics">Список тем (каждая тема с новой строки)</label>
+          <label>Список тем (каждая тема с новой строки)</label>
           <textarea id="bulkTopics" name="topics" class="textarea" rows="6" placeholder="Открытый урок в 5А классе&#10;Олимпиада по алгебре&#10;Неделя математики" required></textarea>
         </div>
         <div class="form-actions">
@@ -383,12 +383,12 @@
       <form id="editEventForm">
         <input id="editEventId" name="event_id" type="hidden" />
         <div class="form-group">
-          <label for="editEventTitle">Тема / Название мероприятия</label>
+          <label>Тема / Название мероприятия</label>
           <input id="editEventTitle" name="short_title" type="text" class="input" required />
         </div>
         <div class="form-grid">
           <div class="form-group">
-            <label for="editEventCategory">Раздел</label>
+            <label>Раздел</label>
             <select id="editEventCategory" name="category" class="select" required>
               <option value="Школьные мероприятия">Школьные мероприятия</option>
               <option value="Мероприятия с классом">Мероприятия с классом</option>
@@ -396,20 +396,20 @@
             </select>
           </div>
           <div class="form-group">
-            <label for="editEventDepartment">Кафедра</label>
+            <label>Кафедра</label>
             <input id="editEventDepartment" name="department" type="text" class="input" required />
           </div>
           <div class="form-group">
-            <label for="editEventResponsible">Ответственный</label>
+            <label>Ответственный</label>
             <select id="editEventResponsible" name="responsible_id" class="select" required></select>
           </div>
           <div class="form-group">
-            <label for="editEventDate">Срок</label>
+            <label>Срок</label>
             <input id="editEventDate" name="date" type="date" class="input" required />
           </div>
         </div>
         <div class="form-group">
-          <label for="editEventStatus">Статус</label>
+          <label>Статус</label>
           <select id="editEventStatus" name="status" class="select">
             <option value="Pending">Запланировано</option>
             <option value="В работе">В работе</option>
@@ -444,7 +444,7 @@
       <form id="resetPinForm">
         <input id="resetPinUserId" name="user_id" type="hidden" />
         <div class="form-group">
-          <label for="resetPinInput">Новый PIN-код</label>
+          <label>Новый PIN-код</label>
           <input id="resetPinInput" name="newPin" type="password" inputmode="numeric" minlength="4" class="input" placeholder="Минимум 4 цифры (6 для админа/монитора)" required />
         </div>
         <div class="form-actions">
@@ -507,7 +507,7 @@
       </div>
       <form id="createClassEventForm">
         <div class="form-group">
-          <label for="clsEvDate">Дата проведения</label>
+          <label>Дата проведения</label>
           <input id="clsEvDate" name="date" type="date" class="input" required />
           <div id="clsEvDateWarning" class="form-error hidden" style="margin-top: 8px; margin-bottom: 0;">
             <i data-lucide="alert-triangle"></i>
@@ -515,15 +515,15 @@
           </div>
         </div>
         <div class="form-group">
-          <label for="clsEvClass">Класс</label>
+          <label>Класс</label>
           <select id="clsEvClass" name="class_id" class="select" data-native="true" required></select>
         </div>
         <div class="form-group">
-          <label for="clsEvTitle">Название мероприятия</label>
+          <label>Название мероприятия</label>
           <input id="clsEvTitle" name="short_title" type="text" class="input" placeholder="Например: Классный час о профессиях" required />
         </div>
         <div class="form-group">
-          <label for="clsEvResponsible">Ответственный</label>
+          <label>Ответственный</label>
           <select id="clsEvResponsible" name="responsible_id" class="select" data-native="true" required></select>
         </div>
         <div class="form-group">
@@ -532,7 +532,7 @@
             <span>Добавить помощника (напарника)</span>
           </button>
           <div id="clsEvAssistantWrap" class="hidden" style="margin-top: 8px;">
-            <label for="clsEvAssistant">Учитель-помощник (необязательно)</label>
+            <label>Учитель-помощник (необязательно)</label>
             <select id="clsEvAssistant" name="assistant_id" class="select" data-native="true"></select>
           </div>
         </div>
@@ -630,12 +630,12 @@
       <form id="editUserForm">
         <input id="editUserId" name="user_id" type="hidden" />
         <div class="form-group">
-          <label for="editUserFullName">ФИО сотрудника</label>
+          <label>ФИО сотрудника</label>
           <input id="editUserFullName" name="fullName" type="text" class="input" required />
         </div>
         <div class="form-grid">
           <div class="form-group">
-            <label for="editUserDepartment">Кафедра</label>
+            <label>Кафедра</label>
             <select id="editUserDepartment" name="department" class="select" required>
               <option value="Начальные классы">Начальные классы</option>
               <option value="Филология (младшая школа)">Филология (младшая школа)</option>
@@ -651,7 +651,7 @@
             </select>
           </div>
           <div class="form-group">
-            <label for="editUserStage">Звено</label>
+            <label>Звено</label>
             <select id="editUserStage" name="stage" class="select" required>
               <option value="Младшая школа">Младшая школа</option>
               <option value="Старшая школа">Старшая школа</option>
@@ -659,7 +659,7 @@
             </select>
           </div>
           <div class="form-group" id="editUserRoleGroup">
-            <label for="editUserRole">Роль</label>
+            <label>Роль</label>
             <select id="editUserRole" name="role" class="select" required>
               <option value="teacher">Учитель</option>
               <option value="dept_head">Заведующий кафедрой</option>
@@ -668,7 +668,7 @@
             </select>
           </div>
           <div class="form-group">
-            <label for="editUserStatus">Статус</label>
+            <label>Статус</label>
             <select id="editUserStatus" name="status" class="select" required>
               <option value="Active">Активен</option>
               <option value="Blocked">Заблокирован</option>
@@ -699,11 +699,11 @@
       <form id="editClassForm">
         <input id="editClassId" name="class_id" type="hidden" />
         <div class="form-group">
-          <label for="editClassName">Название класса</label>
+          <label>Название класса</label>
           <input id="editClassName" name="name" type="text" class="input" required />
         </div>
         <div class="form-group">
-          <label for="editClassStage">Звено</label>
+          <label>Звено</label>
           <select id="editClassStage" name="stage" class="select" required>
             <option value="Младшая школа">Младшая школа</option>
             <option value="Старшая школа">Старшая школа</option>
@@ -740,11 +740,11 @@
       <form id="parallelClassForm">
         <div class="form-grid">
           <div class="form-group">
-            <label for="parallelNumber">Номер параллели (0–11)</label>
+            <label>Номер параллели (0–11)</label>
             <input id="parallelNumber" name="grade" type="number" min="0" max="11" class="input" placeholder="Например: 0 или 5" required />
           </div>
           <div class="form-group">
-            <label for="parallelStage">Звено</label>
+            <label>Звено</label>
             <select id="parallelStage" name="stage" class="select" required>
               <option value="Младшая школа">Младшая школа</option>
               <option value="Старшая школа">Старшая школа</option>
@@ -833,7 +833,7 @@
       <form id="holidayForm">
         <input id="holidayDateInput" type="hidden" />
         <div class="form-group">
-          <label for="holidayTitleInput">Название или причина выходного</label>
+          <label>Название или причина выходного</label>
           <input id="holidayTitleInput" type="text" class="input" placeholder="Например: День Конституции" required />
         </div>
         <div class="form-actions">

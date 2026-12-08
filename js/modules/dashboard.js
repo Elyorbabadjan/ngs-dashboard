@@ -26,6 +26,7 @@ import {
   initCustomDatepickers,
   syncCustomDatepicker,
   initSearchableCombobox,
+  syncSearchableCombobox,
   initSearchClearButtons,
   renderIcons,
   showToast
@@ -106,10 +107,6 @@ export function initDashboardModule(refreshCallback) {
     mainEl.addEventListener('input', (e) => {
       if (e.target.id === 'filterSearch') {
         state.filters.search = e.target.value.trim().toLowerCase();
-        const sidebarSearch = document.getElementById('sidebarSearchInput');
-        if (sidebarSearch && sidebarSearch.value.trim().toLowerCase() !== state.filters.search) {
-          sidebarSearch.value = e.target.value;
-        }
         renderActiveDashboardSection();
       }
     });
@@ -1266,15 +1263,36 @@ function openCreateClassEventModal(presetDate = '') {
     initSearchableCombobox(respSelect, {
       emptyLabel: 'Выберите ответственного...',
       placeholder: 'Начните вводить ФИО или кафедру...',
-      allowEmpty: false
+      allowEmpty: false,
+      getExcludedValues: () => (asstSelect && asstSelect.value ? [asstSelect.value] : [])
     });
+    if (!respSelect._pairSyncBound) {
+      respSelect._pairSyncBound = true;
+      respSelect.addEventListener('change', () => {
+        if (asstSelect && respSelect.value && asstSelect.value === respSelect.value) {
+          asstSelect.value = '';
+          syncSearchableCombobox(asstSelect);
+        }
+      });
+    }
   }
   if (asstSelect) {
     initSearchableCombobox(asstSelect, {
       emptyLabel: 'Без помощника',
       placeholder: 'Начните вводить ФИО или кафедру...',
-      allowEmpty: true
+      allowEmpty: true,
+      getExcludedValues: () => (respSelect && respSelect.value ? [respSelect.value] : [])
     });
+    if (!asstSelect._pairSyncBound) {
+      asstSelect._pairSyncBound = true;
+      asstSelect.addEventListener('change', () => {
+        if (respSelect && asstSelect.value && asstSelect.value === respSelect.value) {
+          asstSelect.value = '';
+          syncSearchableCombobox(asstSelect);
+          showToast('Ответственный и учитель-помощник не могут быть одним и тем же сотрудником.', 'warn');
+        }
+      });
+    }
   }
   renderIcons();
 }
@@ -1392,6 +1410,10 @@ async function handleCreateClassEventSubmit(e) {
 
   if (!classId || !responsibleId) {
     showToast('Выберите класс и ответственного сотрудника.', 'warn');
+    return;
+  }
+  if (assistantId && assistantId === responsibleId) {
+    showToast('Ответственный и учитель-помощник не могут быть одним и тем же сотрудником.', 'warn');
     return;
   }
 

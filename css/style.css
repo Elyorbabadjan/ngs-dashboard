@@ -695,8 +695,9 @@ button, input, select, textarea {
   padding: 18px 16px 14px;
   border-bottom: 1px solid var(--border-sidebar);
 }
-.sidebar-search {
-  margin-top: 14px;
+
+html.has-session #loginScreen {
+  display: none !important;
 }
 
 .sidebar-scroll {
@@ -3633,6 +3634,14 @@ html.theme-collapsing::view-transition-new(root) { z-index: 1; }
   background: #854D0E;
   color: #FEF9C3;
 }
+.form-group > label:not(.photo-dropzone):not(.weekday-chip),
+.form-label,
+.dept-inline-head-label {
+  pointer-events: none;
+  user-select: none;
+  cursor: default;
+}
+
 .combobox-empty {
   padding: 10px 12px;
   font-size: 0.85rem;
