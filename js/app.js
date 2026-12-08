@@ -303,6 +303,27 @@ async function handleLoginSubmit(e) {
   const login = loginInput.value.trim();
   const pin = pinInput.value.trim();
 
+  const isAdminLogin = login.toLowerCase() === 'admin';
+  if (isAdminLogin) {
+    if (pin.length < 4 || pin.length > 32) {
+      if (errorBox) {
+        const msgEl = errorBox.querySelector('span');
+        if (msgEl) msgEl.textContent = 'Пароль администратора должен содержать от 4 до 32 символов.';
+        errorBox.classList.remove('hidden');
+        triggerHeadShake(document.getElementById('loginForm') || errorBox);
+      }
+      return;
+    }
+  } else if (!/^\d{6}$/.test(pin)) {
+    if (errorBox) {
+      const msgEl = errorBox.querySelector('span');
+      if (msgEl) msgEl.textContent = 'Для сотрудников PIN-код должен состоять ровно из 6 цифр';
+      errorBox.classList.remove('hidden');
+      triggerHeadShake(document.getElementById('loginForm') || errorBox);
+    }
+    return;
+  }
+
   if (errorBox) errorBox.classList.add('hidden');
   if (submitBtn) {
     submitBtn.disabled = true;

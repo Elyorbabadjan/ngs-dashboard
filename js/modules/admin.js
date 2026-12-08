@@ -67,13 +67,30 @@ function saveKnownPin(key, pin) {
 
 function getKnownPinForUser(user) {
   if (!user) return '';
-  if (user.pin_plain && /^\d{6}$/.test(String(user.pin_plain).trim())) {
-    return String(user.pin_plain).trim();
+  const isAdmin = (Array.isArray(user.roles) && user.roles.includes('admin'))
+    || String(user.login || '').trim().toLowerCase() === 'admin';
+  const plain = String(user.pin_plain || '').trim();
+  if (plain && (isAdmin || /^\d{6}$/.test(plain))) {
+    return plain;
   }
   const map = loadKnownPinsMap();
   const byId = user.user_id ? map[String(user.user_id).trim().toLowerCase()] : '';
   const byLogin = user.login ? map[String(user.login).trim().toLowerCase()] : '';
   return byId || byLogin || '';
+}
+
+function validateStaffPinInput(pin, isAdminTarget) {
+  const clean = String(pin || '').trim();
+  if (isAdminTarget) {
+    if (clean.length < 4 || clean.length > 32) {
+      return 'Пароль администратора должен содержать от 4 до 32 символов.';
+    }
+    return '';
+  }
+  if (!/^\d{6}$/.test(clean)) {
+    return 'Для сотрудников PIN-код должен состоять ровно из 6 цифр.';
+  }
+  return '';
 }
 
 function formatShortTeacherName(fullName) {
@@ -1593,14 +1610,21 @@ async function handleDeleteEvent(eventId) {
 async function handleAddUser(form) {
   const fd = new FormData(form);
   const loginVal = String(fd.get('login') || '').trim();
+  const roleVal = String(fd.get('role') || 'teacher').trim().toLowerCase();
   const pinVal = String(fd.get('pin') || '').trim();
+  const isAdminTarget = roleVal === 'admin' || loginVal.toLowerCase() === 'admin';
+  const pinErr = validateStaffPinInput(pinVal, isAdminTarget);
+  if (pinErr) {
+    showToast(pinErr, 'warn');
+    return;
+  }
   try {
     const res = await apiRequest('addUser', {
       fullName: fd.get('fullName'),
       login: loginVal,
       department: fd.get('department'),
       stage: fd.get('stage'),
-      role: fd.get('role'),
+      role: roleVal,
       pin: pinVal
     });
     if (res.data && res.data.user_id) saveKnownPin(res.data.user_id, pinVal);
@@ -2073,7 +2097,14 @@ function openEditUserModal(userId) {
 
   document.getElementById('editUserStage').value = user.stage || 'Младшая школа';
   document.getElementById('editUserStatus').value = user.status === 'Blocked' ? 'Blocked' : 'Active';
-  document.getElementById('editUserNewPin').value = '';
+  const editPinInput = document.getElementById('editUserNewPin');
+  const isAdminLoginOrRole = isTargetAdmin || String(user.login || '').trim().toLowerCase() === 'admin';
+  if (editPinInput) {
+    editPinInput.value = '';
+    editPinInput.minLength = isAdminLoginOrRole ? 4 : 6;
+    editPinInput.maxLength = isAdminLoginOrRole ? 32 : 6;
+    editPinInput.placeholder = isAdminLoginOrRole ? 'От 4 до 32 символов' : 'Строго 6 цифр';
+  }
 
   const roleGroup = document.getElementById('editUserRoleGroup');
   const roleSelect = document.getElementById('editUserRole');
@@ -2104,7 +2135,18 @@ async function handleEditUserSubmit(form) {
     payload.role = roleVal;
   }
   const newPin = String(fd.get('newPin') || '').trim();
-  if (newPin) payload.newPin = newPin;
+  if (newPin) {
+    const targetUser = adminState.users.find((u) => u.user_id === payload.user_id);
+    const isAdminTarget = (targetUser && Array.isArray(targetUser.roles) && targetUser.roles.includes('admin'))
+      || (targetUser && String(targetUser.login || '').trim().toLowerCase() === 'admin')
+      || String(roleVal || '').toLowerCase() === 'admin';
+    const pinErr = validateStaffPinInput(newPin, isAdminTarget);
+    if (pinErr) {
+      showToast(pinErr, 'warn');
+      return;
+    }
+    payload.newPin = newPin;
+  }
 
   try {
     await apiRequest('updateUser', payload);

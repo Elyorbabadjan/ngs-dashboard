@@ -246,6 +246,8 @@ function handleLogin(payload) {
     const user = userRecord.data;
     const userId = String(user.User_ID);
     const rolesStr = String(user.Roles || '');
+    const isAdminAccount = parseRoles(rolesStr).indexOf('admin') !== -1 ||
+      String(user.Login || '').trim().toLowerCase() === 'admin';
 
     if (String(user.Status) !== 'Active') {
       writeAuditLog(ss, userId, rolesStr, 'LOGIN_FAIL', 'Попытка входа в архивный аккаунт');
@@ -265,10 +267,28 @@ function handleLogin(payload) {
       };
     }
 
+    if (isAdminAccount) {
+      if (pin.length < 4 || pin.length > 32) {
+        Utilities.sleep(CONFIG.LOGIN_FAIL_DELAY_MS);
+        return { ok: false, code: 400, error: 'Пароль администратора должен содержать от 4 до 32 символов.' };
+      }
+    } else if (!/^\d{6}$/.test(pin)) {
+      Utilities.sleep(CONFIG.LOGIN_FAIL_DELAY_MS);
+      return { ok: false, code: 400, error: 'Для сотрудников PIN-код должен состоять ровно из 6 цифр.' };
+    }
+
     const inputHash = hashPin(pin, salt);
     const storedHash = String(user.PIN_Hash || '');
+    const storedPlain = String(user.PIN_Plain || '').trim();
+    let isMatch = constantTimeEquals(inputHash, storedHash);
 
-    if (!constantTimeEquals(inputHash, storedHash)) {
+    // Для admin: если PIN_Hash не совпал, проверяем PIN_Plain и автообновляем PIN_Hash
+    if (!isMatch && isAdminAccount && storedPlain && constantTimeEquals(pin, storedPlain)) {
+      isMatch = true;
+      updateRecordById(usersSheet, 'User_ID', userId, { PIN_Hash: inputHash });
+    }
+
+    if (!isMatch) {
       const nextAttempts = (Number(user.Failed_Attempts) || 0) + 1;
       let lockedUntilIso = '';
       let auditDetails = 'Неверный PIN (попытка ' + nextAttempts + ' из ' + CONFIG.MAX_FAILED_ATTEMPTS + ')';
@@ -780,7 +800,7 @@ function handleUpdateUser(payload) {
     const newPin = String(payload.newPin || payload.pin || '').trim();
     if (newPin) {
       const targetRoles = updates.Roles ? parseRoles(updates.Roles) : parseRoles(targetRecord.data.Roles);
-      const pinCheck = validatePinForRoles(newPin, targetRoles);
+      const pinCheck = validatePinForRoles(newPin, targetRoles, targetRecord.data.Login);
       if (!pinCheck.ok) {
         return { ok: false, code: 400, error: pinCheck.error };
       }
@@ -1028,7 +1048,7 @@ function handleResetUserPin(payload) {
     }
 
     const targetRoles = parseRoles(targetRecord.data.Roles);
-    const pinCheck = validatePinForRoles(newPin, targetRoles);
+    const pinCheck = validatePinForRoles(newPin, targetRoles, targetRecord.data.Login);
     if (!pinCheck.ok) {
       return { ok: false, code: 400, error: pinCheck.error };
     }
@@ -2406,12 +2426,23 @@ function normalizeAndValidateRoles(roleInput) {
  * @param {Array<string>} roles
  * @returns {{ok: boolean, error?: string}}
  */
-function validatePinForRoles(pin, roles) {
+function validatePinForRoles(pin, roles, login) {
   const cleanPin = String(pin || '').trim();
+  const isAdmin = (Array.isArray(roles) && roles.indexOf('admin') !== -1) ||
+    String(login || '').trim().toLowerCase() === 'admin';
+  if (isAdmin) {
+    if (cleanPin.length < 4 || cleanPin.length > 32) {
+      return {
+        ok: false,
+        error: 'Пароль администратора должен содержать от 4 до 32 символов.'
+      };
+    }
+    return { ok: true };
+  }
   if (!/^\d{6}$/.test(cleanPin)) {
     return {
       ok: false,
-      error: 'PIN-код должен состоять строго из 6 цифр (100000–999999).'
+      error: 'Для сотрудников PIN-код должен состоять ровно из 6 цифр.'
     };
   }
   return { ok: true };
